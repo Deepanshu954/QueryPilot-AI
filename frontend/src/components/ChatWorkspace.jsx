@@ -1,8 +1,7 @@
-import React, { useState, useRef, useEffect } from 'react';
+import { useState, useRef, useEffect } from 'react';
 import axios from 'axios';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Send, FileDown, CheckCircle, AlertTriangle, TrendingUp, Brain, Loader2, HelpCircle, ChevronDown, ChevronRight, BarChart3, Box, Users, Globe, DollarSign, Database, ShieldCheck, Cpu } from 'lucide-react';
-import DashboardRenderer from './DashboardRenderer';
+import { Send, CheckCircle, AlertTriangle, TrendingUp, Brain, Loader2, HelpCircle, ChevronDown, ChevronRight, BarChart3, Users, Globe, Database } from 'lucide-react';
 import { API_BASE_URL } from '../config';
 
 export default function ChatWorkspace({ setActiveArtifact, initialQuery, hasDataSources, onConnectSource }) {
@@ -15,7 +14,7 @@ export default function ChatWorkspace({ setActiveArtifact, initialQuery, hasData
   const messagesEndRef = useRef(null);
 
   const scrollToBottom = () => {
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+    messagesEndRef.current?.scrollIntoView?.({ behavior: "smooth" });
   };
 
   useEffect(() => {
@@ -68,6 +67,10 @@ export default function ChatWorkspace({ setActiveArtifact, initialQuery, hasData
         body: JSON.stringify({ query: queryText }),
       });
 
+      if (!response.ok || !response.body) {
+        throw new Error(`Stream request failed with status ${response.status}`);
+      }
+
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
       let buffer = '';
@@ -89,26 +92,23 @@ export default function ChatWorkspace({ setActiveArtifact, initialQuery, hasData
               } else if (event.type === 'sql') {
                 setStreamingSql(event.generated_sql);
               } else if (event.type === 'complete') {
-                setMessages(prev => [...prev, { role: 'assistant', data: event.data }]);
+                setMessages(prev => [...prev, { role: 'assistant', userQuery: queryText, data: event.data }]);
                 setStreamingSteps([]);
                 setStreamingSql(null);
-                // If they have charts/KPIs, show the button.
-                // The user can click 'View Advanced Charts' manually.
               } else if (event.type === 'error') {
                 setMessages(prev => [...prev, { role: 'assistant', error: event.message }]);
                 setStreamingSteps([]);
                 setStreamingSql(null);
               }
-            } catch (parseErr) { /* skip */ }
+            } catch { /* skip malformed SSE line */ }
           }
         }
       }
-    } catch (err) {
+    } catch {
       try {
         const res = await axios.post(`${API_BASE_URL}/api/chat`, { query: queryText });
-        setMessages(prev => [...prev, { role: 'assistant', data: res.data }]);
-        // No auto-open for artifact panel here.
-      } catch (fallbackErr) {
+        setMessages(prev => [...prev, { role: 'assistant', userQuery: queryText, data: res.data }]);
+      } catch {
         setMessages(prev => [...prev, { role: 'assistant', error: 'Connection failed. Is the backend running?' }]);
       }
       setStreamingSteps([]);
@@ -136,22 +136,20 @@ export default function ChatWorkspace({ setActiveArtifact, initialQuery, hasData
     try {
       const res = await axios.post(`${API_BASE_URL}/api/forecast`, {
         sql_query: msg.data.generated_sql,
-        query: messages[msgIdx - 1]?.content || '',
+        query: msg.userQuery || messages[msgIdx - 1]?.content || '',
       });
 
+      const updatedData = { ...msg.data, forecast: res.data };
       setMessages(prev => prev.map((m, i) =>
         i === msgIdx ? {
           ...m,
           forecastLoading: false,
-          data: { ...m.data, forecast: res.data }
+          data: updatedData
         } : m
       ));
 
-      // Auto-open artifact panel for forecast
-      setActiveArtifact(prev => ({
-        ...prev,
-        forecast: res.data
-      }));
+      // Auto-open artifact panel preserving existing dashboard and query_results
+      setActiveArtifact(updatedData);
     } catch (err) {
       setMessages(prev => prev.map((m, i) =>
         i === msgIdx ? { ...m, forecastLoading: false, forecastError: err.response?.data?.detail || 'Forecast failed' } : m
@@ -170,7 +168,7 @@ export default function ChatWorkspace({ setActiveArtifact, initialQuery, hasData
     try {
       const res = await axios.post(`${API_BASE_URL}/api/explain`, {
         sql_query: msg.data.generated_sql,
-        query: messages[msgIdx - 1]?.content || '',
+        query: msg.userQuery || messages[msgIdx - 1]?.content || '',
       });
 
       setMessages(prev => prev.map((m, i) =>
@@ -323,10 +321,10 @@ export default function ChatWorkspace({ setActiveArtifact, initialQuery, hasData
                 <div style={{ fontWeight: 500, marginBottom: '4px', color: 'var(--text-primary)' }}>Regional Sales</div>
                 <div style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>Visualize geographic performance</div>
               </motion.div>
-              <motion.div whileHover={{ y: -4, boxShadow: '0 12px 24px rgba(0,0,0,0.3)' }} onClick={() => handleSend("Identify root causes for user churn")} style={{ padding: '20px', borderRadius: '12px', background: 'var(--bg-panel)', border: '1px solid var(--border-color)', cursor: 'pointer', transition: 'all 0.2s' }}>
+              <motion.div whileHover={{ y: -4, boxShadow: '0 12px 24px rgba(0,0,0,0.3)' }} onClick={() => handleSend("Which product categories and regions drove revenue spikes?")} style={{ padding: '20px', borderRadius: '12px', background: 'var(--bg-panel)', border: '1px solid var(--border-color)', cursor: 'pointer', transition: 'all 0.2s' }}>
                 <Users size={20} color="var(--warning)" style={{ marginBottom: '12px' }} />
-                <div style={{ fontWeight: 500, marginBottom: '4px', color: 'var(--text-primary)' }}>Churn Analysis</div>
-                <div style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>Find key drivers of customer attrition</div>
+                <div style={{ fontWeight: 500, marginBottom: '4px', color: 'var(--text-primary)' }}>Category & Outlier Drivers</div>
+                <div style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>Identify key revenue anomalies and drivers</div>
               </motion.div>
             </div>
           </motion.div>
@@ -387,6 +385,7 @@ export default function ChatWorkspace({ setActiveArtifact, initialQuery, hasData
 
                     {!msg.data.clarification_questions && (
                       <>
+                        {generateKpiCards(msg.data.query_results, msg.data.generated_sql)}
                         <div className="response-grid">
                           {/* Left Column: Data Table & Content */}
                           <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', minWidth: 0 }}>
@@ -610,6 +609,12 @@ export default function ChatWorkspace({ setActiveArtifact, initialQuery, hasData
                       </motion.div>
                     </div>
                     <span style={{ color: 'var(--text-primary)', fontSize: '0.95rem', fontWeight: 500 }}>Initializing AI Engine...</span>
+                  </div>
+                )}
+
+                {streamingSql && (
+                  <div className="code-block" style={{ marginTop: '8px', fontSize: '0.8rem' }}>
+                    {streamingSql}
                   </div>
                 )}
               </div>

@@ -1,7 +1,17 @@
 import os
+import re
 from typing import List, Dict, Any
 from sqlalchemy import create_engine, inspect, text
-from .vector_store import add_schema_info
+from .database import normalize_connection_string
+from .vector_store import add_schema_info, remove_schema_info
+
+ALLOWED_DB_SCHEMES = {"postgresql", "postgres", "mysql", "sqlite", "snowflake", "bigquery", "mssql"}
+
+
+def _mask_connection_error(msg: str) -> str:
+    """Masks embedded user:password credentials in SQLAlchemy error strings."""
+    return re.sub(r"://([^:@\s]+):([^@\s]+)@", r"://\1:***@", msg)
+
 
 class EnterpriseDataSource:
     def __init__(self, name: str, source_type: str, connection_string: str):
@@ -15,10 +25,15 @@ class EnterpriseDataSource:
     def connect(self) -> bool:
         """Connect to the actual database."""
         try:
-            conn_str = self.connection_string
-            if conn_str.startswith("mysql://"):
-                conn_str = conn_str.replace("mysql://", "mysql+pymysql://", 1)
-                
+            conn_str = self.connection_string.strip()
+            if "://" not in conn_str:
+                raise ValueError("Invalid database connection string format.")
+            base_scheme = conn_str.split("://", 1)[0].split("+", 1)[0].lower()
+            if base_scheme not in ALLOWED_DB_SCHEMES:
+                raise ValueError(f"Unsupported database dialect '{base_scheme}'.")
+
+            conn_str = normalize_connection_string(conn_str)
+
             self.engine = create_engine(conn_str)
             with self.engine.connect() as conn:
                 # Test connection
@@ -26,7 +41,7 @@ class EnterpriseDataSource:
             self.is_connected = True
             return True
         except Exception as e:
-            raise Exception(f"Connection failed: {str(e)}")
+            raise Exception(f"Connection failed: {_mask_connection_error(str(e))}")
 
     def extract_metadata(self) -> Dict[str, Any]:
         """Extracts real schema metadata from the connected database."""
@@ -42,7 +57,7 @@ class EnterpriseDataSource:
             col_data = [{"name": c["name"], "type": str(c["type"]), "description": ""} for c in cols]
             tables_data.append({
                 "name": t_name,
-                "description": f"Table {t_name} extracted from postgres",
+                "description": f"Table {t_name} extracted from {self.source_type}",
                 "columns": col_data
             })
             
@@ -102,6 +117,49 @@ def get_data_sources() -> List[Dict[str, Any]]:
 
 def remove_data_source(name: str) -> bool:
     global _CONNECTED_SOURCES
-    initial_length = len(_CONNECTED_SOURCES)
-    _CONNECTED_SOURCES = [src for src in _CONNECTED_SOURCES if src.name != name]
-    return len(_CONNECTED_SOURCES) < initial_length
+    removed_tables = set()
+    remaining_sources = []
+    removed = False
+
+    for src in _CONNECTED_SOURCES:
+        if src.name == name:
+            removed = True
+            for t in src.metadata_cache.get("tables", []):
+                removed_tables.add(t["name"])
+            if getattr(src, "engine", None) is not None:
+                try:
+                    src.engine.dispose()
+                except Exception:
+                    pass
+        else:
+            remaining_sources.append(src)
+
+    if not removed:
+        return False
+
+    _CONNECTED_SOURCES[:] = remaining_sources
+    active_tables = {
+        t["name"]
+        for src in _CONNECTED_SOURCES
+        for t in src.metadata_cache.get("tables", [])
+    }
+    orphaned_tables = sorted(removed_tables - active_tables)
+    if orphaned_tables:
+        remove_schema_info(orphaned_tables)
+    return True
+
+
+def init_default_source() -> None:
+    """Registers the configured DATABASE_URL at server startup if no sources are active."""
+    if _CONNECTED_SOURCES:
+        return
+    try:
+        from .database import DATABASE_URL, engine
+        if not DATABASE_URL or not engine:
+            return
+        dialect_name = engine.dialect.name.lower()
+        source_type = "MySQL" if dialect_name.startswith("mysql") else ("PostgreSQL" if dialect_name.startswith("postgres") else dialect_name.upper())
+        name = f"Primary {source_type}"
+        add_data_source(name, source_type, DATABASE_URL)
+    except Exception as e:
+        print(f"Default source initialization warning: {_mask_connection_error(str(e))}")

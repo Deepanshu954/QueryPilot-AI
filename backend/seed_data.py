@@ -1,8 +1,8 @@
 import os
 import pandas as pd
 import numpy as np
-from datetime import datetime, timedelta
-from sqlalchemy import text
+from datetime import datetime
+from sqlalchemy import Date, String, text
 from .database import engine
 
 def seed_database():
@@ -64,29 +64,48 @@ def seed_database():
             transaction_id += 1
 
     df_sales = pd.DataFrame(sales_data)
-    
+    dialect_name = engine.dialect.name
     print(f"Generated {len(df_sales)} sales records.")
+    print(f"Writing to {dialect_name} database...")
 
-    print("Writing to PostgreSQL database...")
     try:
         with engine.connect() as conn:
-            # Drop existing tables to start fresh
-            conn.execute(text("DROP TABLE IF EXISTS sales CASCADE;"))
-            conn.execute(text("DROP TABLE IF EXISTS products CASCADE;"))
+            if dialect_name == "mysql":
+                conn.execute(text("SET FOREIGN_KEY_CHECKS = 0"))
+                conn.execute(text("DROP TABLE IF EXISTS sales"))
+                conn.execute(text("DROP TABLE IF EXISTS products"))
+                conn.execute(text("SET FOREIGN_KEY_CHECKS = 1"))
+            elif dialect_name == "postgresql":
+                conn.execute(text("DROP TABLE IF EXISTS sales CASCADE"))
+                conn.execute(text("DROP TABLE IF EXISTS products CASCADE"))
+            else:
+                conn.execute(text("DROP TABLE IF EXISTS sales"))
+                conn.execute(text("DROP TABLE IF EXISTS products"))
             conn.commit()
 
-        # Write to SQL
-        df_products.to_sql('products', engine, index=False, if_exists='replace')
-        df_sales.to_sql('sales', engine, index=False, if_exists='replace')
-        
-        # Adding primary/foreign keys (Optional but good practice)
-        with engine.connect() as conn:
-            conn.execute(text("ALTER TABLE products ADD PRIMARY KEY (product_id);"))
-            conn.execute(text("ALTER TABLE sales ADD PRIMARY KEY (id);"))
-            # Optionally add foreign key constraints
-            conn.commit()
+        df_products.to_sql(
+            "products",
+            engine,
+            index=False,
+            if_exists="replace",
+            dtype={"name": String(255), "category": String(100)},
+        )
+        df_sales.to_sql(
+            "sales",
+            engine,
+            index=False,
+            if_exists="replace",
+            chunksize=5000,
+            dtype={"date": Date(), "region": String(100), "category": String(100)},
+        )
 
-        print("Successfully seeded the database!")
+        if dialect_name in ("mysql", "postgresql"):
+            with engine.connect() as conn:
+                conn.execute(text("ALTER TABLE products ADD PRIMARY KEY (product_id)"))
+                conn.execute(text("ALTER TABLE sales ADD PRIMARY KEY (id)"))
+                conn.commit()
+
+        print(f"Successfully seeded {dialect_name} database!")
     except Exception as e:
         print(f"Error writing to database: {e}")
 

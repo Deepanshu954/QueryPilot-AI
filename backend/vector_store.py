@@ -87,6 +87,21 @@ def add_business_glossary(term: str, definition: str, logic: str):
     )
 
 
+def remove_schema_info(table_names: List[str]):
+    """Removes table schemas from in-memory caches and ChromaDB."""
+    if not table_names:
+        return
+    ids_to_delete = []
+    for t_name in table_names:
+        _SCHEMA_CACHE.pop(t_name, None)
+        _TABLE_METADATA.pop(t_name, None)
+        ids_to_delete.append(f"schema_{t_name}")
+    try:
+        schema_collection.delete(ids=ids_to_delete)
+    except Exception as e:
+        print(f"Error deleting schema info from ChromaDB: {e}")
+
+
 def get_all_schema_context() -> str:
     """
     Returns ALL schema and glossary descriptions concatenated from cache.

@@ -3,6 +3,7 @@ uvicorn[standard]
 langgraph
 langchain
 langchain-community
+langchain-google-genai
 langchain-groq
 python-dotenv
 pydantic
@@ -17,4 +18,5 @@ pandas
 numpy
 psycopg2-binary
 pymysql
+cryptography
 requests

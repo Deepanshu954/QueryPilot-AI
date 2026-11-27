@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { MessageSquare, Database, Settings, Plus, LayoutDashboard, ChevronDown, ChevronRight, Trash2, Menu, Search, LineChart, ShieldCheck, Clock, FileText, Zap } from 'lucide-react';
+import { useState } from 'react';
+import { MessageSquare, Database, Settings, Plus, ChevronDown, ChevronRight, Trash2, Menu, Zap } from 'lucide-react';
 
 export default function Sidebar({ onNewAnalysis, onConnectSource, dataSources = [], onSourceClick, onSettingsClick, onDisconnectSource, toggleSidebar }) {
   const [sourcesOpen, setSourcesOpen] = useState(true);
@@ -36,6 +36,15 @@ export default function Sidebar({ onNewAnalysis, onConnectSource, dataSources = 
       
       {/* Intelligent Navigation */}
       <div style={{ flex: 1, overflowY: 'auto', paddingRight: '4px', display: 'flex', flexDirection: 'column', gap: '24px' }}>
+        {onNewAnalysis && (
+          <button
+            className="btn btn-primary"
+            style={{ width: '100%', justifyContent: 'center' }}
+            onClick={onNewAnalysis}
+          >
+            <MessageSquare size={16} /> New Analysis
+          </button>
+        )}
         
 
 
@@ -94,8 +103,15 @@ export default function Sidebar({ onNewAnalysis, onConnectSource, dataSources = 
           
         </div>
       </div>
-      
 
+      {onSettingsClick && (
+        <div style={{ paddingTop: '12px', borderTop: '1px solid var(--border-color)' }}>
+          <div className="nav-item" onClick={onSettingsClick} style={{ marginBottom: 0 }}>
+            <Settings size={16} />
+            Preferences
+          </div>
+        </div>
+      )}
 
       {/* Delete Confirmation Modal */}
       {sourceToDelete && (

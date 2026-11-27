@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import axios from 'axios';
 import Sidebar from './components/Sidebar';
 import ChatWorkspace from './components/ChatWorkspace';
@@ -118,17 +118,23 @@ export default function App() {
 
   const [globalQuery, setGlobalQuery] = useState('');
 
-  const fetchSources = async () => {
+  const fetchSources = useCallback(async () => {
     try {
       const res = await axios.get(`${API_BASE_URL}/api/sources`);
       setDataSources(Array.isArray(res.data) ? res.data : []);
     } catch (e) {
       console.error('Failed to fetch data sources', e);
     }
-  };
+  }, []);
 
   useEffect(() => {
-    fetchSources();
+    let active = true;
+    axios.get(`${API_BASE_URL}/api/sources`)
+      .then((res) => {
+        if (active) setDataSources(Array.isArray(res.data) ? res.data : []);
+      })
+      .catch((e) => console.error('Failed to fetch data sources', e));
+    return () => { active = false; };
   }, []);
 
   const handleNewAnalysis = () => {

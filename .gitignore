@@ -31,3 +31,11 @@ __pycache__/
 *.pyo
 *.pyd
 .pytest_cache/
+
+# Playwright artifacts
+frontend/test-results/
+frontend/playwright-report/
+
+# Local AI agent memory & audit workspaces
+.agent_memory/
+.ai/

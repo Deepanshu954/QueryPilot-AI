@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import { useState } from 'react';
 import axios from 'axios';
 import { X, Database, CheckCircle, Loader2, AlertTriangle } from 'lucide-react';
 import { API_BASE_URL } from '../config';

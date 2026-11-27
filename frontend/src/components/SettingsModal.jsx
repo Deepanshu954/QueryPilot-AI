@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { X, Save, Key, Cpu, Sliders } from 'lucide-react';
+import { useState } from 'react';
+import { X, Save, Cpu, Sliders } from 'lucide-react';
 
 export default function SettingsModal({ onClose }) {
   const [activeTab, setActiveTab] = useState('general');

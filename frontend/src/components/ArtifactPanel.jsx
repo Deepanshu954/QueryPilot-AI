@@ -1,23 +1,14 @@
-import React, { useState } from 'react';
-import { X, Maximize2, Download, Table as TableIcon, BarChart2, Layers } from 'lucide-react';
+import { useState } from 'react';
+import { X, Maximize2, Download } from 'lucide-react';
 import DashboardRenderer from './DashboardRenderer';
 
 export default function ArtifactPanel({ artifact, onClose }) {
-  const [activeTab, setActiveTab] = useState('chart');
   const [isMaximized, setIsMaximized] = useState(false);
 
   // artifact expects { dashboard, forecast, query_results }
-  
-  const hasChart = artifact.dashboard || artifact.forecast;
-  const hasTable = artifact.query_results && artifact.query_results.length > 0;
-
-  React.useEffect(() => {
-    if (!hasChart && hasTable) {
-      setActiveTab('table');
-    } else if (hasChart) {
-      setActiveTab('chart');
-    }
-  }, [artifact, hasChart, hasTable]);
+  const hasChart = Boolean(artifact.dashboard || artifact.forecast);
+  const hasTable = Boolean(artifact.query_results && artifact.query_results.length > 0);
+  const activeTab = hasChart ? 'chart' : (hasTable ? 'table' : 'empty');
 
   const handleDownload = () => {
     if (!artifact.query_results || artifact.query_results.length === 0) return;
@@ -61,7 +52,12 @@ export default function ArtifactPanel({ artifact, onClose }) {
       flexDirection: 'column',
       overflow: 'hidden'
     } : { display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden', backgroundColor: 'var(--bg-panel)' }}>
-      <div style={{ position: 'absolute', top: '24px', right: '24px', display: 'flex', alignItems: 'center', gap: '16px', zIndex: 10 }}>
+      <div style={{ position: 'absolute', top: '24px', right: '24px', display: 'flex', alignItems: 'center', gap: '12px', zIndex: 10 }}>
+        {hasTable && (
+          <button style={{ background: 'transparent', border: '1px solid var(--border-color)', padding: '6px', borderRadius: '6px', color: 'var(--text-secondary)', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }} onClick={handleDownload} title="Export CSV">
+            <Download size={16} />
+          </button>
+        )}
         <button style={{ background: 'transparent', border: '1px solid var(--border-color)', padding: '6px', borderRadius: '6px', color: 'var(--text-secondary)', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }} onClick={() => setIsMaximized(!isMaximized)} title="Toggle Fullscreen">
           <Maximize2 size={16} />
         </button>

@@ -1,19 +1,29 @@
-from fastapi import FastAPI, HTTPException, Request
+from contextlib import asynccontextmanager
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from .models import ChatRequest, ChatResponse, ForecastResult, Insight
-from .agent_graph import app_graph, AgentState, run_forecast, run_shap_analysis
+from .agent_graph import app_graph, AgentState, run_forecast, run_shap_analysis, validate_sql_read_only
+from .data_sources import init_default_source
 import os
 import json
 import asyncio
+import threading
 
-app = FastAPI(title="Enterprise Agentic AI Analytics Copilot API")
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    init_default_source()
+    yield
+
+
+app = FastAPI(title="Enterprise Agentic AI Analytics Copilot API", lifespan=lifespan)
 
 allowed_origins_env = os.environ.get("ALLOWED_ORIGINS")
 if allowed_origins_env:
     origins = [origin.strip() for origin in allowed_origins_env.split(",") if origin.strip()]
-    allow_credentials = True
+    allow_credentials = origins != ["*"]
 else:
     origins = ["*"]
     allow_credentials = False
@@ -26,8 +36,9 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-@app.get("/")
-def read_root():
+
+@app.get("/api/health")
+def health_check():
     return {"status": "ok", "message": "Analytics Copilot API is running."}
 
 
@@ -61,12 +72,12 @@ def _build_response(result_state: dict) -> dict:
 async def chat_endpoint(request: ChatRequest):
     try:
         initial_state = AgentState(query=request.query)
-        result_state = app_graph.invoke(initial_state)
+        result_state = await asyncio.to_thread(app_graph.invoke, initial_state)
         return _build_response(result_state)
-    except Exception as e:
+    except Exception:
         import traceback
         traceback.print_exc()
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="Internal server error while processing query.")
 
 
 # ============================================================
@@ -75,61 +86,64 @@ async def chat_endpoint(request: ChatRequest):
 @app.post("/api/chat/stream")
 async def chat_stream_endpoint(request: ChatRequest):
     async def event_generator():
-        try:
-            initial_state = AgentState(query=request.query)
-            
-            # Stream node-by-node using LangGraph's stream method
-            last_timeline_len = 0
-            final_state = None
-            
-            for event in app_graph.stream(initial_state):
-                # event is a dict like {"node_name": state_dict}
-                for node_name, state_data in event.items():
-                    final_state = state_data
-                    
-                    # Extract new timeline entries since last event
-                    timeline = state_data.get("timeline", [])
-                    new_entries = timeline[last_timeline_len:]
-                    last_timeline_len = len(timeline)
-                    
-                    # Send progress event for each new timeline entry
-                    for entry in new_entries:
-                        progress = {
-                            "type": "progress",
-                            "node": node_name,
-                            "step": entry,
-                        }
-                        yield f"data: {json.dumps(progress)}\n\n"
-                    
-                    # If we have SQL, send it as an intermediate result
-                    if node_name in ("sql_guard", "execute") and state_data.get("sql_query"):
-                        sql_event = {
-                            "type": "sql",
-                            "generated_sql": state_data.get("sql_query"),
-                            "is_valid": state_data.get("is_valid_sql", False),
-                        }
-                        yield f"data: {json.dumps(sql_event)}\n\n"
-            
-            # Send the final complete response
-            if final_state:
-                response_data = _build_response(final_state)
-                final_event = {
-                    "type": "complete",
-                    "data": response_data,
-                }
-                yield f"data: {json.dumps(final_event, default=str)}\n\n"
-            
-            yield f"data: {json.dumps({'type': 'done'})}\n\n"
-            
-        except Exception as e:
-            import traceback
-            traceback.print_exc()
-            error_event = {
-                "type": "error",
-                "message": str(e),
-            }
-            yield f"data: {json.dumps(error_event)}\n\n"
-    
+        queue: asyncio.Queue = asyncio.Queue()
+        loop = asyncio.get_running_loop()
+
+        def _stream_worker():
+            try:
+                initial_state = AgentState(query=request.query)
+                last_timeline_len = 0
+                final_state = None
+
+                for event in app_graph.stream(initial_state):
+                    for node_name, state_data in event.items():
+                        final_state = state_data
+
+                        timeline = state_data.get("timeline", [])
+                        new_entries = timeline[last_timeline_len:]
+                        last_timeline_len = len(timeline)
+
+                        for entry in new_entries:
+                            loop.call_soon_threadsafe(
+                                queue.put_nowait,
+                                {"type": "progress", "node": node_name, "step": entry},
+                            )
+
+                        if node_name in ("sql_guard", "execute") and state_data.get("sql_query"):
+                            loop.call_soon_threadsafe(
+                                queue.put_nowait,
+                                {
+                                    "type": "sql",
+                                    "generated_sql": state_data.get("sql_query"),
+                                    "is_valid": state_data.get("is_valid_sql", False),
+                                },
+                            )
+
+                if final_state:
+                    response_data = _build_response(final_state)
+                    loop.call_soon_threadsafe(
+                        queue.put_nowait,
+                        {"type": "complete", "data": response_data},
+                    )
+                loop.call_soon_threadsafe(queue.put_nowait, {"type": "done"})
+            except Exception:
+                import traceback
+                traceback.print_exc()
+                loop.call_soon_threadsafe(
+                    queue.put_nowait,
+                    {"type": "error", "message": "An error occurred while running the analytics pipeline."},
+                )
+            finally:
+                loop.call_soon_threadsafe(queue.put_nowait, None)
+
+        threading.Thread(target=_stream_worker, daemon=True).start()
+
+        while True:
+            item = await queue.get()
+            if item is None:
+                break
+            yield f"data: {json.dumps(item, default=str)}\n\n"
+
     return StreamingResponse(
         event_generator(),
         media_type="text/event-stream",
@@ -149,37 +163,38 @@ class OnDemandRequest(BaseModel):
     sql_query: str
     query: str
 
-@app.post("/api/forecast")
-async def forecast_endpoint(request: OnDemandRequest):
+
+async def _run_ml_endpoint(worker_fn, request: OnDemandRequest):
+    guard_err = validate_sql_read_only(request.sql_query)
+    if guard_err:
+        status = 403 if "Security Violation" in guard_err else 400
+        raise HTTPException(status_code=status, detail=guard_err)
+
     try:
-        result = await asyncio.to_thread(run_forecast, request.sql_query, request.query)
+        result = await asyncio.to_thread(worker_fn, request.sql_query, request.query)
         if "error" in result:
             raise HTTPException(status_code=400, detail=result["error"])
         return result
     except HTTPException:
         raise
-    except Exception as e:
+    except Exception:
         import traceback
         traceback.print_exc()
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="Internal server error during analysis.")
+
+
+@app.post("/api/forecast")
+async def forecast_endpoint(request: OnDemandRequest):
+    return await _run_ml_endpoint(run_forecast, request)
+
 
 @app.post("/api/explain")
 async def explain_endpoint(request: OnDemandRequest):
-    try:
-        result = await asyncio.to_thread(run_shap_analysis, request.sql_query, request.query)
-        if "error" in result:
-            raise HTTPException(status_code=400, detail=result["error"])
-        return result
-    except HTTPException:
-        raise
-    except Exception as e:
-        import traceback
-        traceback.print_exc()
-        raise HTTPException(status_code=500, detail=str(e))
+    return await _run_ml_endpoint(run_shap_analysis, request)
 
 
 # ============================================================
-# Existing endpoints (PDF export, data sources)
+# Data source endpoints
 # ============================================================
 
 
@@ -249,3 +264,7 @@ frontend_dist = os.path.join(os.path.dirname(os.path.dirname(__file__)), "fronte
 if os.path.exists(frontend_dist):
     from fastapi.staticfiles import StaticFiles
     app.mount("/", StaticFiles(directory=frontend_dist, html=True), name="static")
+else:
+    @app.get("/")
+    def read_root():
+        return {"status": "ok", "message": "Analytics Copilot API is running."}

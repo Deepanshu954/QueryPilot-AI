@@ -1,10 +1,12 @@
+import re
+from typing import Optional
 from langgraph.graph import StateGraph, END
 from langchain_groq import ChatGroq
-from langchain_core.messages import HumanMessage
+from langchain_core.messages import AIMessage, HumanMessage
 import sqlglot
 from .models import AgentState
 from .vector_store import get_all_schema_context, get_table_metadata
-from .database import execute_read_query, execute_read_query_df
+from .database import execute_read_query_df, enforce_read_only, get_active_dialect
 import pandas as pd
 import numpy as np
 import json
@@ -14,8 +16,109 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-# Initialize LLM - Groq API
-llm = ChatGroq(model="llama-3.3-70b-versatile", temperature=0.1)
+
+def _extract_text_content(content) -> str:
+    """Normalizes string or block-list LLM responses into plain text."""
+    if content is None:
+        return ""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts = []
+        for item in content:
+            if isinstance(item, dict) and "text" in item:
+                parts.append(str(item["text"]))
+            elif isinstance(item, str):
+                parts.append(item)
+        return "".join(parts)
+    return str(content)
+
+
+# Lazy LLM initialization so server/tests/health/ML endpoints can import without API keys
+class _LazyLLM:
+    _DEFAULT_GEMINI_MODELS = (
+        "gemini-flash-lite-latest",
+        "gemini-3-flash-preview",
+        "gemini-3.1-flash-lite",
+        "gemini-flash-latest",
+    )
+
+    def __init__(self):
+        self._client = None
+        self._provider = None
+        self._gemini_clients = {}
+
+    def _build_gemini_client(self, model_name: str, api_key: str):
+        if model_name not in self._gemini_clients:
+            from langchain_google_genai import ChatGoogleGenerativeAI
+            self._gemini_clients[model_name] = ChatGoogleGenerativeAI(
+                model=model_name,
+                google_api_key=api_key,
+                temperature=0.1,
+                max_retries=1,
+            )
+        return self._gemini_clients[model_name]
+
+    def _gemini_model_order(self) -> list[str]:
+        preferred = os.environ.get("GEMINI_MODEL", "gemini-flash-lite-latest").strip()
+        models = [preferred] if preferred else []
+        for m in self._DEFAULT_GEMINI_MODELS:
+            if m not in models:
+                models.append(m)
+        return models
+
+    def _get_client(self):
+        gemini_key = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
+        groq_key = os.environ.get("GROQ_API_KEY")
+        provider = os.environ.get("LLM_PROVIDER", "").strip().lower()
+        if not provider:
+            provider = "gemini" if gemini_key else ("groq" if groq_key else "gemini")
+
+        if self._client is None or self._provider != provider:
+            if provider == "gemini":
+                if not gemini_key:
+                    raise ValueError("GEMINI_API_KEY (or GOOGLE_API_KEY) is not configured.")
+                self._client = self._build_gemini_client(self._gemini_model_order()[0], gemini_key)
+            elif provider == "groq":
+                if not groq_key:
+                    raise ValueError("GROQ_API_KEY is not configured.")
+                self._client = ChatGroq(
+                    model=os.environ.get("GROQ_MODEL", "llama-3.3-70b-versatile"),
+                    temperature=0.1,
+                )
+            else:
+                raise ValueError(f"Unsupported LLM_PROVIDER '{provider}'. Expected 'gemini' or 'groq'.")
+            self._provider = provider
+        return self._client
+
+    def invoke(self, *args, **kwargs):
+        client = self._get_client()
+        try:
+            resp = client.invoke(*args, **kwargs)
+        except Exception as err:
+            err_msg = str(err)
+            if self._provider == "gemini" and any(k in err_msg for k in ("429", "RESOURCE_EXHAUSTED", "404", "NOT_FOUND")):
+                gemini_key = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
+                last_err = err
+                for fallback_model in self._gemini_model_order()[1:]:
+                    try:
+                        fallback_client = self._build_gemini_client(fallback_model, gemini_key)
+                        resp = fallback_client.invoke(*args, **kwargs)
+                        self._client = fallback_client
+                        break
+                    except Exception as fb_err:
+                        last_err = fb_err
+                else:
+                    raise last_err
+            else:
+                raise
+
+        if hasattr(resp, "content") and not isinstance(resp.content, str):
+            return AIMessage(content=_extract_text_content(resp.content))
+        return resp
+
+
+llm = _LazyLLM()
 
 # ============================================================
 # Standalone ML functions (called on-demand from API endpoints)
@@ -23,10 +126,10 @@ llm = ChatGroq(model="llama-3.3-70b-versatile", temperature=0.1)
 
 def _select_forecast_model(df: pd.DataFrame, date_col: str, metric_col: str) -> dict:
     """
-    Model Selection Engine — analyzes data characteristics to pick the best
+    Model Selection Engine — analyzes time-series characteristics to pick the best
     forecasting model instead of always defaulting to Prophet.
     
-    Returns: {"model": "prophet"|"exp_smooth"|"xgboost"|"linear", "reason": str}
+    Returns: {"model": "prophet"|"exp_smooth"|"linear", "reason": str}
     """
     n_rows = len(df)
     
@@ -48,21 +151,15 @@ def _select_forecast_model(df: pd.DataFrame, date_col: str, metric_col: str) -> 
     # Check for seasonality — compare variance across months
     has_seasonality = False
     try:
-        if n_rows >= 24:  # Need at least 2 years for seasonality check
+        if n_rows >= 24:  # Need at least 2 years/periods for seasonality check
             monthly = ts.groupby(ts.index.month).mean()
             cv = monthly.std() / monthly.mean() if monthly.mean() != 0 else 0
             has_seasonality = cv > 0.15  # coefficient of variation > 15%
     except Exception:
         pass
     
-    # Check if multiple numeric features are available for ML
-    numeric_cols = df.select_dtypes(include=[np.number]).columns.tolist()
-    has_features = len(numeric_cols) > 2  # More than just the target + id
-    
     # Decision logic
-    if has_features and n_rows >= 30:
-        return {"model": "xgboost", "reason": "Multiple features available for ML regression"}
-    elif has_seasonality:
+    if has_seasonality:
         return {"model": "prophet", "reason": "Detected seasonal patterns in data"}
     elif is_stationary:
         return {"model": "exp_smooth", "reason": "Data is stationary — exponential smoothing is optimal"}
@@ -70,23 +167,80 @@ def _select_forecast_model(df: pd.DataFrame, date_col: str, metric_col: str) -> 
         return {"model": "prophet", "reason": "Non-stationary data with trend — Prophet handles this well"}
 
 
-def run_forecast(sql_query: str, query: str) -> dict:
+def _run_prophet_forecast(pdf: pd.DataFrame, model_reason: str) -> dict:
+    """Fits Prophet on a (ds, y) DataFrame and formats the 30-day projection response."""
+    from prophet import Prophet
+    span_days = (pdf['ds'].max() - pdf['ds'].min()).days if len(pdf) > 1 else 0
+    m = Prophet(yearly_seasonality=(span_days >= 365))
+    m.fit(pdf)
+    future = m.make_future_dataframe(periods=90)
+    forecast = m.predict(future)
+
+    future_forecast = forecast[forecast['ds'] > pdf['ds'].max()].head(30)
+    expected_val = future_forecast['yhat'].sum()
+    lower_val = future_forecast['yhat_lower'].sum()
+    upper_val = future_forecast['yhat_upper'].sum()
+
+    return {
+        "expected_value": f"{expected_val:,.0f}",
+        "confidence_interval": f"{lower_val:,.0f} - {upper_val:,.0f}",
+        "model_used": f"Prophet ({model_reason})",
+        "drivers": ["Historical trend", "Yearly seasonality"],
+        "forecast_data": {
+            "dates": forecast['ds'].dt.strftime('%Y-%m-%d').tolist()[-120:],
+            "actual": pdf['y'].tolist()[-90:] + [None]*30,
+            "forecast": forecast['yhat'].tolist()[-120:]
+        }
+    }
+
+
+def _find_date_column(df: pd.DataFrame) -> Optional[str]:
+    """Finds a date or period column (e.g., date, month, week, year) for time-series analysis."""
+    time_tokens = ("date", "month", "week", "quarter", "year", "time", "day", "period")
+    for c in df.columns:
+        if pd.api.types.is_datetime64_any_dtype(df[c]):
+            return c
+    for c in df.columns:
+        if any(tok in c.lower() for tok in time_tokens):
+            return c
+    return None
+
+
+def _pick_primary_metric(numeric_cols: list[str]) -> Optional[str]:
+    non_id = [c for c in numeric_cols if 'id' not in c.lower()]
+    return (
+        next((c for c in non_id if 'revenue' in c.lower()), None)
+        or next((c for c in non_id if 'quantity' in c.lower()), None)
+        or (non_id[0] if non_id else None)
+    )
+
+
+def run_forecast(sql_query: str, query: str, df: Optional[pd.DataFrame] = None) -> dict:
     """Runs forecasting on query results using auto-selected model."""
-    df = execute_read_query_df(sql_query)
+    if df is None:
+        df = execute_read_query_df(sql_query)
     if df is None or df.empty or "error" in df.columns:
         return {"error": "Could not execute query for forecasting."}
     
     try:
-        date_col = next((c for c in df.columns if 'date' in c.lower() or df[c].dtype == 'datetime64[ns]'), None)
+        date_col = _find_date_column(df)
         numeric_cols = df.select_dtypes(include=[np.number]).columns.tolist()
-        metric_col = next((c for c in numeric_cols if 'id' not in c.lower()), None)
+        metric_col = _pick_primary_metric([c for c in numeric_cols if c != date_col])
         
         if not date_col or not metric_col:
             return {"error": "No suitable date/metric columns found for forecasting."}
         
         pdf = df[[date_col, metric_col]].rename(columns={date_col: 'ds', metric_col: 'y'})
-        pdf['ds'] = pd.to_datetime(pdf['ds'])
-        pdf = pdf.groupby('ds').sum().reset_index()
+        if pd.api.types.is_integer_dtype(pdf['ds']) and pdf['ds'].between(1900, 2100).all():
+            pdf['ds'] = pd.to_datetime(pdf['ds'].astype(str), format='%Y')
+        else:
+            try:
+                pdf['ds'] = pd.to_datetime(pdf['ds'])
+            except (TypeError, ValueError):
+                pdf['ds'] = pd.to_datetime(pdf['ds'], utc=True)
+        if getattr(pdf['ds'].dt, 'tz', None) is not None:
+            pdf['ds'] = pdf['ds'].dt.tz_localize(None)
+        pdf = pdf.groupby('ds').sum().reset_index().sort_values('ds')
         
         if len(pdf) < 2:
             return {"error": "Not enough historical data points (minimum 2 required) to generate a trend forecast."}
@@ -96,31 +250,7 @@ def run_forecast(sql_query: str, query: str) -> dict:
         model_name = selection["model"]
         model_reason = selection["reason"]
         
-        if model_name == "prophet":
-            from prophet import Prophet
-            m = Prophet(yearly_seasonality=True)
-            m.fit(pdf)
-            future = m.make_future_dataframe(periods=90)
-            forecast = m.predict(future)
-            
-            future_forecast = forecast[forecast['ds'] > pdf['ds'].max()].head(30)
-            expected_val = future_forecast['yhat'].sum()
-            lower_val = future_forecast['yhat_lower'].sum()
-            upper_val = future_forecast['yhat_upper'].sum()
-            
-            return {
-                "expected_value": f"{expected_val:,.0f}",
-                "confidence_interval": f"{lower_val:,.0f} - {upper_val:,.0f}",
-                "model_used": f"Prophet ({model_reason})",
-                "drivers": ["Historical trend", "Yearly seasonality"],
-                "forecast_data": {
-                    "dates": forecast['ds'].dt.strftime('%Y-%m-%d').tolist()[-120:],
-                    "actual": pdf['y'].tolist()[-90:] + [None]*30,
-                    "forecast": forecast['yhat'].tolist()[-120:]
-                }
-            }
-        
-        elif model_name == "exp_smooth":
+        if model_name == "exp_smooth":
             from statsmodels.tsa.holtwinters import ExponentialSmoothing
             ts = pdf.set_index('ds')['y']
             model = ExponentialSmoothing(ts, trend='add', seasonal=None).fit()
@@ -158,37 +288,33 @@ def run_forecast(sql_query: str, query: str) -> dict:
             }
         
         else:
-            # xgboost fallback — use Prophet for time-series even here
-            from prophet import Prophet
-            m = Prophet(yearly_seasonality=True)
-            m.fit(pdf)
-            future = m.make_future_dataframe(periods=90)
-            forecast = m.predict(future)
-            future_forecast = forecast[forecast['ds'] > pdf['ds'].max()].head(30)
-            
-            return {
-                "expected_value": f"{future_forecast['yhat'].sum():,.0f}",
-                "confidence_interval": f"{future_forecast['yhat_lower'].sum():,.0f} - {future_forecast['yhat_upper'].sum():,.0f}",
-                "model_used": f"Prophet (fallback from {model_name}: {model_reason})",
-                "drivers": ["Historical trend", "Yearly seasonality"],
-                "forecast_data": {
-                    "dates": forecast['ds'].dt.strftime('%Y-%m-%d').tolist()[-120:],
-                    "actual": pdf['y'].tolist()[-90:] + [None]*30,
-                    "forecast": forecast['yhat'].tolist()[-120:]
-                }
-            }
+            return _run_prophet_forecast(pdf, model_reason)
     
     except Exception as e:
         print(f"Forecasting error: {e}")
         return {"error": str(e)}
 
 
+def _fit_tree_regressor(X: pd.DataFrame, y: pd.Series):
+    """Fits XGBRegressor when OpenMP is available, else falls back to sklearn GradientBoostingRegressor."""
+    try:
+        import xgboost as xgb
+        model = xgb.XGBRegressor(n_estimators=50, max_depth=3)
+        model.fit(X, y)
+        return model
+    except Exception as xgb_err:
+        print(f"XGBoost unavailable ({xgb_err}); falling back to GradientBoostingRegressor")
+        from sklearn.ensemble import GradientBoostingRegressor
+        model = GradientBoostingRegressor(n_estimators=50, max_depth=3, random_state=42)
+        model.fit(X, y)
+        return model
+
+
 def run_shap_analysis(sql_query: str, query: str) -> dict:
     """
-    Runs XGBoost + SHAP analysis on query results.
+    Runs XGBoost (or sklearn GBR fallback) + SHAP analysis on query results.
     Returns both absolute feature importance AND signed contribution breakdown.
     """
-    import xgboost as xgb
     import shap
     
     df = execute_read_query_df(sql_query)
@@ -197,7 +323,7 @@ def run_shap_analysis(sql_query: str, query: str) -> dict:
     
     try:
         numeric_cols = df.select_dtypes(include=[np.number]).columns.tolist()
-        target_col = next((c for c in numeric_cols if 'revenue' in c.lower() or 'quantity' in c.lower()), None)
+        target_col = _pick_primary_metric(numeric_cols)
         
         if not target_col:
             return {"error": "No suitable target column found for SHAP analysis."}
@@ -219,8 +345,7 @@ def run_shap_analysis(sql_query: str, query: str) -> dict:
         if X.shape[1] == 0:
             return {"error": "No features remaining after dropping target/ID columns."}
         
-        model = xgb.XGBRegressor(n_estimators=50, max_depth=3)
-        model.fit(X, y)
+        model = _fit_tree_regressor(X, y)
         
         explainer = shap.TreeExplainer(model)
         shap_values = explainer.shap_values(X)
@@ -309,6 +434,8 @@ def clarification_agent(state: AgentState) -> AgentState:
     if query_lower in greetings or any(query_lower.startswith(g + " ") or query_lower.startswith(g + "!") for g in greetings):
         state.intent = "conversational"
         state.final_answer = "Hello! I am your Analytics Copilot. Ask me anything about your data — sales, revenue, trends, forecasts, and more."
+        state.timeline.append("✓ Intent Agent: Conversational greeting handled locally")
+        return state
     schema_context = get_all_schema_context()
     
     prompt = f"""You are an enterprise BI assistant. The user sent the following message:
@@ -332,7 +459,7 @@ Respond in EXACTLY this JSON format:
 
     try:
         resp = llm.invoke([HumanMessage(content=prompt)])
-        content = resp.content.replace('```json', '').replace('```', '').strip()
+        content = _extract_text_content(resp.content).replace('```json', '').replace('```', '').strip()
         parsed = json.loads(content)
         intent = parsed.get("intent", "data_query")
         
@@ -383,7 +510,15 @@ def plan_and_generate_sql_agent(state: AgentState) -> AgentState:
         Please correct the SQL query to resolve these errors.
         """
 
-    prompt = f"""You are an expert PostgreSQL data analyst.
+    dialect = get_active_dialect()
+    dialect_label = {"mysql": "MySQL", "postgres": "PostgreSQL", "sqlite": "SQLite"}.get(dialect, "SQL")
+    dialect_notes = ""
+    if dialect == "mysql":
+        dialect_notes = "\n- Use valid MySQL syntax (e.g., DATE_FORMAT(date, '%Y-%m') or YEAR(date)/MONTH(date) instead of PostgreSQL DATE_TRUNC or ILIKE)."
+    elif dialect == "sqlite":
+        dialect_notes = "\n- Use valid SQLite syntax (e.g., strftime('%Y-%m', date))."
+
+    prompt = f"""You are an expert {dialect_label} data analyst.
 
 TASK: Answer the following business question by:
 1. First, briefly outline your query plan (2-3 bullet points).
@@ -399,7 +534,7 @@ SELECT ...
 
 RULES:
 - Only use tables and columns from the schema context below.
-- Write valid PostgreSQL syntax.
+- Write valid {dialect_label} syntax.{dialect_notes}
 - The SQL must be a SELECT query only.
 - Always include an ORDER BY clause (usually descending) when aggregating or grouping data so the results are logically sorted.
 - Do NOT append a LIMIT clause unless the user explicitly asks for a specific number of records (e.g. 'top 5', 'first 10').
@@ -415,7 +550,7 @@ Business Question:
     
     try:
         response = llm.invoke([HumanMessage(content=prompt)])
-        content = response.content.strip()
+        content = _extract_text_content(response.content).strip()
         
         if '---SQL---' in content:
             parts = content.split('---SQL---', 1)
@@ -425,7 +560,7 @@ Business Question:
             state.query_plan = "Direct SQL generation"
             sql = content
         
-        sql = sql.replace('```sql', '').replace('```', '').strip()
+        sql = sql.replace('```sql', '').replace('```', '').strip().rstrip(';')
         state.sql_query = sql
         state.validation_errors = []
         state.execution_error = None
@@ -437,11 +572,29 @@ Business Question:
     return state
 
 
+def validate_sql_read_only(sql: str, dialect: Optional[str] = None) -> Optional[str]:
+    """Reusable AST + keyword guard for on-demand ML endpoints and graph validation."""
+    if not sql or not sql.strip():
+        return "No SQL generated."
+
+    active_dialect = dialect or get_active_dialect(sql)
+    ro_err = enforce_read_only(sql, dialect=active_dialect)
+    if ro_err:
+        return ro_err
+
+    forbidden = ['insert', 'update', 'delete', 'drop', 'truncate', 'alter', 'grant', 'revoke']
+    sql_lower = sql.lower()
+    for word in forbidden:
+        if re.search(rf"\b{word}\b", sql_lower):
+            return f"Security Violation: '{word}' is not allowed."
+    return None
+
+
 def sql_guard_agent(state: AgentState) -> AgentState:
     """
-    Enhanced SQL Guard with 3 validation stages:
-    1. Syntax validation (SQLGlot)
-    2. Security validation (block DML)
+    Enhanced SQL Guard with 4 validation stages:
+    1. Syntax & multi-statement validation (SQLGlot)
+    2. Security validation (AST + DML/DDL block)
     3. Schema validation (verify tables/columns exist)
     4. Cost/pattern validation (dangerous patterns)
     """
@@ -455,33 +608,41 @@ def sql_guard_agent(state: AgentState) -> AgentState:
         state.validation_errors.append("No SQL generated.")
         return state
     
-    # --- Stage 1: Syntax Validation ---
+    active_dialect = get_active_dialect(sql)
+
+    # --- Stage 1 & 2: Syntax, Multi-Statement, and Security Validation ---
     try:
-        parsed = sqlglot.parse_one(sql, read="postgres")
-        if not isinstance(parsed, sqlglot.exp.Select):
+        statements = sqlglot.parse(sql, read=active_dialect)
+        if len(statements) != 1 or statements[0] is None:
+            state.validation_errors.append("Security Violation: Only a single SELECT statement is allowed.")
+            return state
+        parsed = statements[0]
+        if not isinstance(parsed, (sqlglot.exp.Select, sqlglot.exp.Union)):
             state.validation_errors.append("Security Violation: Only SELECT queries are allowed.")
             return state
     except sqlglot.errors.ParseError as e:
         state.validation_errors.append(f"Syntax Error: {e}")
         return state
-    
-    # --- Stage 2: Security Validation ---
-    forbidden = ['insert', 'update', 'delete', 'drop', 'truncate', 'alter', 'grant', 'revoke']
-    sql_lower = sql.lower()
-    for word in forbidden:
-        if f" {word} " in f" {sql_lower} ":
-            state.validation_errors.append(f"Security Violation: '{word}' is not allowed.")
-            return state
+
+    guard_err = validate_sql_read_only(sql, dialect=active_dialect)
+    if guard_err:
+        state.validation_errors.append(guard_err)
+        return state
     
     # --- Stage 3: Schema Validation (verify tables/columns exist) ---
     table_meta = get_table_metadata()
     if table_meta:
         # Extract table references from AST
         try:
+            cte_names = {
+                cte.alias_or_name.lower()
+                for cte in parsed.find_all(sqlglot.exp.CTE)
+                if getattr(cte, "alias_or_name", None)
+            }
             referenced_tables = set()
             for table in parsed.find_all(sqlglot.exp.Table):
                 tname = table.name.lower() if table.name else None
-                if tname:
+                if tname and tname not in cte_names:
                     referenced_tables.add(tname)
             
             known_tables = {t.lower() for t in table_meta.keys()}
@@ -493,15 +654,19 @@ def sql_guard_agent(state: AgentState) -> AgentState:
                 )
                 return state
             
-            # Extract column references and verify
+            # Collect projection aliases and CTE names so ORDER BY / SELECT aliases aren't flagged
+            aliases = {
+                a.alias.lower()
+                for a in parsed.find_all(sqlglot.exp.Alias)
+                if getattr(a, "alias", None)
+            }
             all_known_columns = set()
             for meta in table_meta.values():
                 all_known_columns.update(c.lower() for c in meta.get("columns", []))
             
             for col in parsed.find_all(sqlglot.exp.Column):
                 col_name = col.name.lower() if col.name else None
-                if col_name and col_name not in all_known_columns:
-                    # Don't flag aliases or computed columns
+                if col_name and col_name not in all_known_columns and col_name not in aliases:
                     if col_name not in ('*',):
                         state.validation_errors.append(
                             f"Schema Warning: Column '{col_name}' not found in known schema. "
@@ -514,15 +679,13 @@ def sql_guard_agent(state: AgentState) -> AgentState:
     
     # --- Stage 4: Cost/Pattern Validation ---
     try:
-        sql_upper = sql.upper().strip()
-        
         # Check for SELECT * without LIMIT
         has_star = any(isinstance(expr, sqlglot.exp.Star) for expr in parsed.find_all(sqlglot.exp.Star))
         has_limit = parsed.find(sqlglot.exp.Limit) is not None
         
         if has_star and not has_limit:
             # Auto-add LIMIT 1000 for safety
-            state.sql_query = sql.rstrip(';') + " LIMIT 1000"
+            state.sql_query = sql.rstrip().rstrip(';') + " LIMIT 1000"
             state.timeline.append("⚠ SQL Guard: Added LIMIT 1000 to SELECT * query for safety")
         
         # Check for missing WHERE clause (potential full table scan)
@@ -573,10 +736,7 @@ def _run_insight_detection(state_dict: dict) -> dict:
     try:
         df = pd.DataFrame(df_json)
         numeric_cols = df.select_dtypes(include=[np.number]).columns.tolist()
-        metric_col = next(
-            (c for c in numeric_cols if 'id' not in c.lower() and ('revenue' in c.lower() or 'quantity' in c.lower())),
-            next((c for c in numeric_cols if 'id' not in c.lower()), None)
-        )
+        metric_col = _pick_primary_metric(numeric_cols)
         
         if not metric_col or len(df) < 3:
             return {"insights": insights}
@@ -618,12 +778,18 @@ def _run_insight_detection(state_dict: dict) -> dict:
                 })
         
         # --- 3. Change-Point Detection (rolling mean shift) ---
-        date_col = next((c for c in df.columns if 'date' in c.lower()), None)
-        if date_col and len(values) >= 10:
-            window = max(3, len(values) // 5)
-            rolling_mean = values.rolling(window=window, center=True).mean().dropna()
+        date_col = _find_date_column(df)
+        if date_col:
+            df_sorted = df.sort_values(date_col)
+            time_values = df_sorted[metric_col].dropna()
+        else:
+            time_values = values
+
+        if date_col and len(time_values) >= 10:
+            window = max(3, len(time_values) // 5)
+            rolling_mean = time_values.rolling(window=window, center=True).mean().dropna()
             if len(rolling_mean) > 1:
-                overall_mean = values.mean()
+                overall_mean = time_values.mean()
                 # Find the point of maximum deviation from overall mean
                 deviations = (rolling_mean - overall_mean).abs()
                 max_dev_idx = deviations.idxmax()
@@ -639,11 +805,12 @@ def _run_insight_detection(state_dict: dict) -> dict:
                     })
         
         # --- 4. Trend Detection (polyfit) ---
-        if date_col and len(values) >= 5:
-            x = np.arange(len(values))
-            coeffs = np.polyfit(x, values.values, 1)
+        if date_col and len(time_values) >= 5:
+            x = np.arange(len(time_values))
+            coeffs = np.polyfit(x, time_values.values, 1)
             slope = coeffs[0]
-            slope_pct = (slope * len(values)) / mean_val * 100 if mean_val != 0 else 0
+            t_mean = time_values.mean()
+            slope_pct = (slope * len(time_values)) / t_mean * 100 if t_mean != 0 else 0
             
             if abs(slope_pct) > 10:  # >10% total change
                 direction = "upward" if slope > 0 else "downward"
@@ -690,7 +857,7 @@ Return ONLY a valid JSON object matching this schema:
     ]
 }}"""
         resp = llm.invoke([HumanMessage(content=prompt)])
-        content = resp.content.replace('```json', '').replace('```', '').strip()
+        content = _extract_text_content(resp.content).replace('```json', '').replace('```', '').strip()
         dashboard = json.loads(content)
         return {"dashboard_layout": dashboard, "timeline_entry": "✓ Dashboard Agent: Generated layout"}
     except Exception as e:
@@ -716,7 +883,7 @@ def parallel_post_analysis(state: AgentState) -> AgentState:
         
         forecast_future = None
         if needs_forecast and state.sql_query:
-            forecast_future = executor.submit(run_forecast, state.sql_query, state.query)
+            forecast_future = executor.submit(run_forecast, state.sql_query, state.query, state.query_results_df)
         
         insight_result = insight_future.result(timeout=30)
         dashboard_result = dashboard_future.result(timeout=30)
@@ -749,14 +916,14 @@ def synthesis_agent(state: AgentState) -> AgentState:
     df = state.query_results_df
     
     if df is not None and not df.empty:
-        date_col = next((c for c in df.columns if 'date' in c.lower()), None)
+        date_col = _find_date_column(df)
         numeric_cols = df.select_dtypes(include=[np.number]).columns.tolist()
-        metric_col = next((c for c in numeric_cols if 'id' not in c.lower()), None)
+        metric_col = _pick_primary_metric([c for c in numeric_cols if c != date_col])
         state.has_forecast_potential = bool(date_col and metric_col)
         
-        target_col = next((c for c in numeric_cols if 'revenue' in c.lower() or 'quantity' in c.lower()), None)
-        # Filter out id columns to ensure we have actual features
-        potential_features = [c for c in df.columns if c != target_col and c.lower() not in ['id', 'product_id', 'date']]
+        target_col = _pick_primary_metric([c for c in numeric_cols if 'revenue' in c.lower() or 'quantity' in c.lower()])
+        # Filter out id and time columns to ensure we have actual drivers
+        potential_features = [c for c in df.columns if c != target_col and c != date_col and c.lower() not in ['id', 'product_id', 'date']]
         state.has_explainability_potential = bool(target_col and len(potential_features) > 0)
     
     if any("Security Violation" in err for err in state.validation_errors):
@@ -785,12 +952,12 @@ INSTRUCTIONS:
 1. If the user's question is simply asking to view, list, or show records/data (e.g., "show top 5 records", "which department takes the highest salary"), DO NOT write an executive summary that just repeats the data rows in text form. Instead, simply respond with a very brief conversational intro like: "Here are the records you requested." or "I've pulled the top 5 records for you below."
 2. If the user is asking an analytical question (e.g. "why did revenue drop?", "compare regional sales"), return a concise, executive-level summary in 2-3 sentences. BE SPECIFIC and quote the actual data (e.g. product names, regions, numbers)."""
             resp = llm.invoke([HumanMessage(content=prompt)])
-            state.final_answer = resp.content
+            state.final_answer = _extract_text_content(resp.content).strip()
         except Exception as e:
             import traceback
             traceback.print_exc()
             # If there are no insights or dashboard, use a simple fallback
-            if not state.insights and not state.dashboard:
+            if not state.insights and not state.dashboard_layout:
                 state.final_answer = "Here are the requested records below."
             else:
                 state.final_answer = "Analysis complete. See charts and insights below."
@@ -822,7 +989,7 @@ def route_after_clarify(state: AgentState) -> str:
 def should_retry(state: AgentState) -> str:
     if state.is_valid_sql and state.execution_error is None:
         return "post_analysis"
-    elif any("Security Violation" in err for err in state.validation_errors):
+    elif any("Security Violation" in err or "LLM Error:" in err for err in state.validation_errors):
         return "synthesize"
     elif state.retries < 3:
         return "plan_and_sql"
