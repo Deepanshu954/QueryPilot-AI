@@ -39,3 +39,6 @@ frontend/playwright-report/
 # Local AI agent memory & audit workspaces
 .agent_memory/
 .ai/
+
+# Vercel CLI link cache
+.vercel
