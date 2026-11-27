@@ -117,9 +117,11 @@ npm run dev
 ## Environment Variables
 See [`.env.example`](.env.example) and [`frontend/.env.example`](frontend/.env.example) for required variables (`GEMINI_API_KEY`, `GEMINI_MODEL`, optional `GROQ_API_KEY`, `DATABASE_URL` / `DB_*`, `ALLOWED_ORIGINS`, `VITE_API_BASE_URL`). Health check endpoint: `GET /api/health`.
 
-## Deployment (Vercel Frontend + Python Backend)
-- **Vercel Frontend**: Configure the Vercel project Root Directory to `frontend` (uses [`frontend/vercel.json`](frontend/vercel.json) SPA rewrites and Vite build output `dist/`), and set `VITE_API_BASE_URL` in Vercel Environment Variables to your hosted backend URL.
-- **FastAPI Backend** (Render / Railway / VPS): Start with `uvicorn backend.main:app --host 0.0.0.0 --port ${PORT:-8000}` and set `GEMINI_API_KEY` (or `GROQ_API_KEY`), `DATABASE_URL` (or `DB_*`), and `ALLOWED_ORIGINS` (e.g. `https://query-pilot-ai-two.vercel.app`).
+## Deployment (Vercel Services Full-Stack)
+Root [`vercel.json`](vercel.json) configures **Vercel Services (Beta)** to deploy both tiers in one Vercel project:
+- **Frontend Service (`frontend/`)**: Vite + React SPA served at `/(.*)` (uses same-origin `/api/*` calls automatically when `VITE_API_BASE_URL` is unset).
+- **Backend Service (`backend/`)**: FastAPI ASGI app (`asgi:app`) mounted at `/api/(.*)` with `/tmp/chroma_db` storage when `VERCEL=1`.
+- **Environment Variables**: Set `GEMINI_API_KEY`, `GEMINI_MODEL=gemini-flash-lite-latest`, `VERCEL_SUPPORT_LARGE_FUNCTIONS=1` (for the ML stack), and optional cloud `DATABASE_URL` in Vercel Project Settings.
 
 ## Running Tests
 ```bash

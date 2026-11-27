@@ -194,6 +194,45 @@ def _run_prophet_forecast(pdf: pd.DataFrame, model_reason: str) -> dict:
     }
 
 
+def _run_exp_smooth_forecast(pdf: pd.DataFrame, model_reason: str) -> dict:
+    """Fits additive Holt-Winters ExponentialSmoothing and returns a 30-step projection."""
+    from statsmodels.tsa.holtwinters import ExponentialSmoothing
+    ts = pdf.set_index('ds')['y']
+    model = ExponentialSmoothing(ts, trend='add', seasonal=None).fit()
+    fcast = model.forecast(30)
+    return {
+        "expected_value": f"{fcast.sum():,.0f}",
+        "confidence_interval": f"{fcast.sum() * 0.9:,.0f} - {fcast.sum() * 1.1:,.0f}",
+        "model_used": f"Exponential Smoothing ({model_reason})",
+        "drivers": ["Historical level", "Additive trend"],
+        "forecast_data": {
+            "dates": (list(ts.index.strftime('%Y-%m-%d')[-90:]) +
+                      [d.strftime('%Y-%m-%d') for d in fcast.index]),
+            "actual": ts.tolist()[-90:] + [None]*30,
+            "forecast": [None]*min(90, len(ts)) + fcast.tolist()
+        }
+    }
+
+
+def _run_linear_forecast(pdf: pd.DataFrame, model_reason: str) -> dict:
+    """Fits a degree-1 polynomial linear trend fallback and returns a 30-step projection."""
+    x = np.arange(len(pdf))
+    coeffs = np.polyfit(x, pdf['y'].values, 1)
+    future_x = np.arange(len(pdf), len(pdf) + 30)
+    fcast = np.polyval(coeffs, future_x)
+    return {
+        "expected_value": f"{fcast.sum():,.0f}",
+        "confidence_interval": f"{fcast.sum() * 0.85:,.0f} - {fcast.sum() * 1.15:,.0f}",
+        "model_used": f"Linear Trend ({model_reason})",
+        "drivers": [f"Slope: {coeffs[0]:.2f} per period"],
+        "forecast_data": {
+            "dates": pdf['ds'].dt.strftime('%Y-%m-%d').tolist()[-90:] + [f"Day+{i}" for i in range(1, 31)],
+            "actual": pdf['y'].tolist()[-90:] + [None]*30,
+            "forecast": [None]*min(90, len(pdf)) + fcast.tolist()
+        }
+    }
+
+
 def _find_date_column(df: pd.DataFrame) -> Optional[str]:
     """Finds a date or period column (e.g., date, month, week, year) for time-series analysis."""
     time_tokens = ("date", "month", "week", "quarter", "year", "time", "day", "period")
@@ -251,44 +290,18 @@ def run_forecast(sql_query: str, query: str, df: Optional[pd.DataFrame] = None) 
         model_reason = selection["reason"]
         
         if model_name == "exp_smooth":
-            from statsmodels.tsa.holtwinters import ExponentialSmoothing
-            ts = pdf.set_index('ds')['y']
-            model = ExponentialSmoothing(ts, trend='add', seasonal=None).fit()
-            fcast = model.forecast(30)
-            
-            return {
-                "expected_value": f"{fcast.sum():,.0f}",
-                "confidence_interval": f"{fcast.sum() * 0.9:,.0f} - {fcast.sum() * 1.1:,.0f}",
-                "model_used": f"Exponential Smoothing ({model_reason})",
-                "drivers": ["Historical level", "Additive trend"],
-                "forecast_data": {
-                    "dates": (list(ts.index.strftime('%Y-%m-%d')[-90:]) + 
-                             [d.strftime('%Y-%m-%d') for d in fcast.index]),
-                    "actual": ts.tolist()[-90:] + [None]*30,
-                    "forecast": [None]*min(90, len(ts)) + fcast.tolist()
-                }
-            }
-        
+            return _run_exp_smooth_forecast(pdf, model_reason)
         elif model_name == "linear":
-            x = np.arange(len(pdf))
-            coeffs = np.polyfit(x, pdf['y'].values, 1)
-            future_x = np.arange(len(pdf), len(pdf) + 30)
-            fcast = np.polyval(coeffs, future_x)
-            
-            return {
-                "expected_value": f"{fcast.sum():,.0f}",
-                "confidence_interval": f"{fcast.sum() * 0.85:,.0f} - {fcast.sum() * 1.15:,.0f}",
-                "model_used": f"Linear Trend ({model_reason})",
-                "drivers": [f"Slope: {coeffs[0]:.2f} per period"],
-                "forecast_data": {
-                    "dates": pdf['ds'].dt.strftime('%Y-%m-%d').tolist()[-90:] + [f"Day+{i}" for i in range(1, 31)],
-                    "actual": pdf['y'].tolist()[-90:] + [None]*30,
-                    "forecast": [None]*min(90, len(pdf)) + fcast.tolist()
-                }
-            }
-        
+            return _run_linear_forecast(pdf, model_reason)
         else:
-            return _run_prophet_forecast(pdf, model_reason)
+            try:
+                return _run_prophet_forecast(pdf, model_reason)
+            except Exception as prophet_err:
+                print(f"Prophet unavailable ({prophet_err}); falling back to Holt-Winters/Linear")
+                try:
+                    return _run_exp_smooth_forecast(pdf, f"Fallback from Prophet: {model_reason}")
+                except Exception:
+                    return _run_linear_forecast(pdf, f"Fallback linear trend: {model_reason}")
     
     except Exception as e:
         print(f"Forecasting error: {e}")

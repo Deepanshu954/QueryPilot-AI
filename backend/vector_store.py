@@ -1,8 +1,10 @@
+import os
 import chromadb
 from typing import List, Dict, Any, Optional
 
-# Initialize ChromaDB in-memory or local persistent
-chroma_client = chromadb.PersistentClient(path="./chroma_db")
+# Use /tmp on read-only serverless filesystems (e.g., Vercel Functions) unless overridden
+_default_chroma_path = "/tmp/chroma_db" if os.environ.get("VERCEL") else "./chroma_db"
+chroma_client = chromadb.PersistentClient(path=os.environ.get("CHROMA_DB_PATH", _default_chroma_path))
 
 # Create or get collections
 schema_collection = chroma_client.get_or_create_collection(name="db_schemas")
