@@ -75,6 +75,26 @@ export default function ChatWorkspace({ setActiveArtifact, initialQuery, hasData
       const decoder = new TextDecoder();
       let buffer = '';
 
+      const processSseLine = (line) => {
+        if (!line.startsWith('data: ')) return;
+        try {
+          const event = JSON.parse(line.slice(6));
+          if (event.type === 'progress') {
+            setStreamingSteps(prev => [...prev, event.step]);
+          } else if (event.type === 'sql') {
+            setStreamingSql(event.generated_sql);
+          } else if (event.type === 'complete') {
+            setMessages(prev => [...prev, { role: 'assistant', userQuery: queryText, data: event.data }]);
+            setStreamingSteps([]);
+            setStreamingSql(null);
+          } else if (event.type === 'error') {
+            setMessages(prev => [...prev, { role: 'assistant', error: event.message }]);
+            setStreamingSteps([]);
+            setStreamingSql(null);
+          }
+        } catch { /* skip malformed SSE line */ }
+      };
+
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
@@ -84,25 +104,11 @@ export default function ChatWorkspace({ setActiveArtifact, initialQuery, hasData
         buffer = lines.pop() || '';
 
         for (const line of lines) {
-          if (line.startsWith('data: ')) {
-            try {
-              const event = JSON.parse(line.slice(6));
-              if (event.type === 'progress') {
-                setStreamingSteps(prev => [...prev, event.step]);
-              } else if (event.type === 'sql') {
-                setStreamingSql(event.generated_sql);
-              } else if (event.type === 'complete') {
-                setMessages(prev => [...prev, { role: 'assistant', userQuery: queryText, data: event.data }]);
-                setStreamingSteps([]);
-                setStreamingSql(null);
-              } else if (event.type === 'error') {
-                setMessages(prev => [...prev, { role: 'assistant', error: event.message }]);
-                setStreamingSteps([]);
-                setStreamingSql(null);
-              }
-            } catch { /* skip malformed SSE line */ }
-          }
+          processSseLine(line);
         }
+      }
+      if (buffer.trim()) {
+        processSseLine(buffer.trim());
       }
     } catch {
       try {

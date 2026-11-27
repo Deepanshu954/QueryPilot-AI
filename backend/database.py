@@ -61,7 +61,9 @@ def get_db():
 def get_routing_engine(query: str):
     """Dynamically routes the query to the correct connected data source based on table names."""
     try:
-        from .data_sources import _CONNECTED_SOURCES
+        from .data_sources import _CONNECTED_SOURCES, init_default_source
+        if not _CONNECTED_SOURCES:
+            init_default_source()
         if not _CONNECTED_SOURCES:
             return None
             

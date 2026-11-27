@@ -195,6 +195,49 @@ class TestFullBackendAgentGraph(unittest.TestCase):
         sel = _select_forecast_model(stationary_df, "ds", "y")
         self.assertIn(sel["model"], ("exp_smooth", "prophet"))
 
+        # Irregular-interval stationary series exercises Holt-Winters integer-index fallback
+        from backend.agent_graph import _run_exp_smooth_forecast
+        irregular_pdf = pd.DataFrame({
+            "ds": pd.to_datetime([f"2024-{m:02d}-01" for m in range(1, 13)] + [f"2025-{m:02d}-01" for m in range(1, 7)]),
+            "y": [1000.0 + ((-1) ** i) * 5.0 for i in range(18)],
+        })
+        f_hw = _run_exp_smooth_forecast(irregular_pdf, "Stationary irregular series")
+        self.assertEqual(len(f_hw["forecast_data"]["dates"]), len(irregular_pdf) + 30)
+
+    def test_demo_source_autoprovisioning_and_schema_definition_preservation(self):
+        import backend.data_sources as ds
+        import backend.vector_store as vs
+
+        saved_sources = list(ds._CONNECTED_SOURCES)
+        saved_flag = ds._DEFAULT_INITIALIZED
+        saved_schema_cache = dict(vs._SCHEMA_CACHE)
+        saved_table_meta = {k: dict(v) for k, v in vs._TABLE_METADATA.items()}
+        try:
+            ds._CONNECTED_SOURCES.clear()
+            ds._DEFAULT_INITIALIZED = False
+            with (
+                patch.object(vs.schema_collection, "upsert"),
+                patch.object(vs.schema_collection, "delete"),
+                patch("backend.database.DATABASE_URL", None),
+                patch("backend.database.engine", None),
+            ):
+                ds.init_default_source()
+                names = [s.name for s in ds._CONNECTED_SOURCES]
+                self.assertIn("Demo Sales Warehouse", names)
+                vs.add_schema_info(table_name="sales", schema_description="Seed", columns=[{"name": "revenue", "type": "REAL", "description": ""}], business_definition="Completed sales")
+                vs.add_schema_info(table_name="sales", schema_description="Updated", columns=[{"name": "revenue", "type": "REAL", "description": ""}])
+                self.assertEqual(vs.get_table_metadata()["sales"].get("business_definition"), "Completed sales")
+                self.assertTrue(ds.remove_data_source("Demo Sales Warehouse"))
+                ds.init_default_source()
+                self.assertNotIn("Demo Sales Warehouse", [s.name for s in ds._CONNECTED_SOURCES])
+        finally:
+            ds._CONNECTED_SOURCES[:] = saved_sources
+            ds._DEFAULT_INITIALIZED = saved_flag
+            vs._SCHEMA_CACHE.clear()
+            vs._SCHEMA_CACHE.update(saved_schema_cache)
+            vs._TABLE_METADATA.clear()
+            vs._TABLE_METADATA.update(saved_table_meta)
+
     def test_fastapi_endpoints_with_seeded_sqlite_source(self):
         import json
         import os

@@ -34,7 +34,8 @@ class EnterpriseDataSource:
 
             conn_str = normalize_connection_string(conn_str)
 
-            self.engine = create_engine(conn_str)
+            connect_args = {"check_same_thread": False} if conn_str.startswith("sqlite") else {}
+            self.engine = create_engine(conn_str, connect_args=connect_args)
             with self.engine.connect() as conn:
                 # Test connection
                 conn.execute(text("SELECT 1"))
@@ -149,17 +150,98 @@ def remove_data_source(name: str) -> bool:
     return True
 
 
+_DEFAULT_INITIALIZED = False
+
+
+def _ensure_demo_sqlite_db() -> str:
+    """Creates a fast deterministic demo SQLite warehouse for serverless / zero-config runs."""
+    import datetime as dt
+    import random
+    import sqlite3
+    import tempfile
+
+    db_path = os.path.join(tempfile.gettempdir(), "querypilot_demo.db")
+    if os.path.exists(db_path) and os.path.getsize(db_path) > 0:
+        try:
+            with sqlite3.connect(db_path) as conn:
+                tables = {
+                    r[0]
+                    for r in conn.execute(
+                        "SELECT name FROM sqlite_master WHERE type='table'"
+                    ).fetchall()
+                }
+                if {"products", "sales"}.issubset(tables):
+                    return db_path
+        except Exception:
+            pass
+
+    products = [
+        (1, "Enterprise Analytics Suite", 5000.0, "Software"),
+        (2, "Cloud Storage 1TB", 120.0, "Infrastructure"),
+        (3, "Cybersecurity Audit", 15000.0, "Services"),
+        (4, "AI Copilot License", 300.0, "Software"),
+    ]
+    regions = ["North America", "Europe", "Asia-Pacific", "Latin America"]
+    region_weights = [0.4, 0.3, 0.2, 0.1]
+
+    rng = random.Random(42)
+    start_date = dt.date(2024, 1, 1)
+    end_date = dt.date(2026, 6, 1)
+
+    sales_rows = []
+    tx_id = 1
+    current = start_date
+    # Sample every 3 days (~295 dates, ~1,180 rows) for <20ms startup while preserving seasonality & trend
+    while current <= end_date:
+        q4_boost = 1.45 if current.month in (10, 11, 12) else 1.0
+        trend_boost = 1.0 + ((current - start_date).days / 730.0) * 0.5
+        tx_per_day = max(3, int(round(3 * q4_boost * trend_boost)))
+        for _ in range(tx_per_day):
+            pid, _pname, price, category = rng.choice(products)
+            region = rng.choices(regions, weights=region_weights, k=1)[0]
+            qty = rng.randint(1, 9)
+            if region == "Asia-Pacific" and pid == 4 and current.year == 2026 and current.month <= 3:
+                qty *= 3
+            sales_rows.append(
+                (tx_id, current.isoformat(), pid, region, qty, round(qty * price, 2), category)
+            )
+            tx_id += 1
+        current += dt.timedelta(days=3)
+
+    with sqlite3.connect(db_path) as conn:
+        conn.execute("DROP TABLE IF EXISTS sales")
+        conn.execute("DROP TABLE IF EXISTS products")
+        conn.execute(
+            "CREATE TABLE products (product_id INTEGER PRIMARY KEY, name TEXT, price REAL, category TEXT)"
+        )
+        conn.execute(
+            "CREATE TABLE sales (id INTEGER PRIMARY KEY, date TEXT, product_id INTEGER, region TEXT, quantity INTEGER, revenue REAL, category TEXT)"
+        )
+        conn.executemany("INSERT INTO products VALUES (?, ?, ?, ?)", products)
+        conn.executemany("INSERT INTO sales VALUES (?, ?, ?, ?, ?, ?, ?)", sales_rows)
+        conn.commit()
+    return db_path
+
+
 def init_default_source() -> None:
-    """Registers the configured DATABASE_URL at server startup if no sources are active."""
+    """Registers the configured DATABASE_URL, or falls back to a built-in demo SQLite warehouse."""
+    global _DEFAULT_INITIALIZED
     if _CONNECTED_SOURCES:
+        _DEFAULT_INITIALIZED = True
         return
+    if _DEFAULT_INITIALIZED:
+        return
+    _DEFAULT_INITIALIZED = True
     try:
         from .database import DATABASE_URL, engine
-        if not DATABASE_URL or not engine:
+        if DATABASE_URL and engine:
+            dialect_name = engine.dialect.name.lower()
+            source_type = "MySQL" if dialect_name.startswith("mysql") else ("PostgreSQL" if dialect_name.startswith("postgres") else dialect_name.upper())
+            name = f"Primary {source_type}"
+            add_data_source(name, source_type, DATABASE_URL)
             return
-        dialect_name = engine.dialect.name.lower()
-        source_type = "MySQL" if dialect_name.startswith("mysql") else ("PostgreSQL" if dialect_name.startswith("postgres") else dialect_name.upper())
-        name = f"Primary {source_type}"
-        add_data_source(name, source_type, DATABASE_URL)
+
+        demo_path = _ensure_demo_sqlite_db()
+        add_data_source("Demo Sales Warehouse", "SQLite", f"sqlite:///{demo_path}")
     except Exception as e:
         print(f"Default source initialization warning: {_mask_connection_error(str(e))}")

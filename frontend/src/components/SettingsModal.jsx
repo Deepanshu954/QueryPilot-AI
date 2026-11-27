@@ -4,10 +4,6 @@ import { X, Save, Cpu, Sliders } from 'lucide-react';
 export default function SettingsModal({ onClose }) {
   const [activeTab, setActiveTab] = useState('general');
   const [settings, setSettings] = useState({
-    llmProvider: 'openai',
-    apiKey: 'sk-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx',
-    temperature: 0.2,
-    maxTokens: 2048,
     theme: 'dark',
     enableStreaming: true
   });

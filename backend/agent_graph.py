@@ -200,14 +200,21 @@ def _run_exp_smooth_forecast(pdf: pd.DataFrame, model_reason: str) -> dict:
     ts = pdf.set_index('ds')['y']
     model = ExponentialSmoothing(ts, trend='add', seasonal=None).fit()
     fcast = model.forecast(30)
+    last_dt = pdf['ds'].max()
+    step_days = max(1, int(pdf['ds'].diff().dropna().dt.days.median())) if len(pdf) > 1 else 1
+    future_dates = [
+        d.strftime('%Y-%m-%d')
+        if hasattr(d, 'strftime')
+        else (last_dt + pd.Timedelta(days=step_days * (i + 1))).strftime('%Y-%m-%d')
+        for i, d in enumerate(fcast.index)
+    ]
     return {
         "expected_value": f"{fcast.sum():,.0f}",
         "confidence_interval": f"{fcast.sum() * 0.9:,.0f} - {fcast.sum() * 1.1:,.0f}",
         "model_used": f"Exponential Smoothing ({model_reason})",
         "drivers": ["Historical level", "Additive trend"],
         "forecast_data": {
-            "dates": (list(ts.index.strftime('%Y-%m-%d')[-90:]) +
-                      [d.strftime('%Y-%m-%d') for d in fcast.index]),
+            "dates": list(ts.index.strftime('%Y-%m-%d')[-90:]) + future_dates,
             "actual": ts.tolist()[-90:] + [None]*30,
             "forecast": [None]*min(90, len(ts)) + fcast.tolist()
         }
@@ -342,9 +349,14 @@ def run_shap_analysis(sql_query: str, query: str) -> dict:
             return {"error": "No suitable target column found for SHAP analysis."}
         
         features_df = df.copy()
-        if 'date' in features_df.columns:
-            features_df['month'] = pd.to_datetime(features_df['date']).dt.month
-            features_df = features_df.drop('date', axis=1)
+        date_col = _find_date_column(features_df)
+        if date_col and date_col in features_df.columns and not pd.api.types.is_numeric_dtype(features_df[date_col]):
+            try:
+                parsed_dates = pd.to_datetime(features_df[date_col])
+                features_df['month'] = parsed_dates.dt.month
+                features_df = features_df.drop(date_col, axis=1)
+            except Exception:
+                pass
         
         features_df = pd.get_dummies(features_df, dtype=float)
         features_df = features_df.select_dtypes(include=[np.number, bool])

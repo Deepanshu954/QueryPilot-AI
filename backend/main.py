@@ -206,7 +206,8 @@ class DataSourceReq(BaseModel):
 
 @app.get("/api/sources")
 def api_get_sources():
-    from .data_sources import get_data_sources
+    from .data_sources import get_data_sources, init_default_source
+    init_default_source()
     return get_data_sources()
 
 @app.post("/api/sources")
@@ -228,9 +229,10 @@ def api_delete_source(source_name: str):
 
 @app.get("/api/preview")
 def api_preview(source_name: str = None, table_name: str = None):
-    from .data_sources import _CONNECTED_SOURCES
+    from .data_sources import _CONNECTED_SOURCES, init_default_source
     import pandas as pd
     from sqlalchemy import inspect, text
+    init_default_source()
     try:
         if source_name:
             for src in _CONNECTED_SOURCES:

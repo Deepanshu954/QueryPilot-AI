@@ -37,6 +37,21 @@ def add_schema_info(
     sample_queries: example SQL questions users might ask
     sensitivity: data classification (e.g. "PII", "internal", "public")
     """
+    existing_meta = _TABLE_METADATA.get(table_name, {})
+    existing_doc = _SCHEMA_CACHE.get(table_name, "")
+    owner = owner if owner is not None else existing_meta.get("owner")
+    business_definition = business_definition if business_definition is not None else existing_meta.get("business_definition")
+    sensitivity = sensitivity if sensitivity is not None else existing_meta.get("sensitivity")
+
+    # Preserve curated column descriptions when live DB introspection provides empty strings
+    existing_col_desc = {}
+    for line in existing_doc.splitlines():
+        if line.startswith("- ") and " (" in line and "): " in line:
+            cname = line.split("- ", 1)[1].split(" (", 1)[0].strip()
+            cdesc = line.split("): ", 1)[1].strip()
+            if cdesc:
+                existing_col_desc[cname] = cdesc
+
     doc = f"Table: {table_name}\n"
     if owner:
         doc += f"Owner: {owner}\n"
@@ -46,7 +61,8 @@ def add_schema_info(
         doc += f"Data Sensitivity: {sensitivity}\n"
     doc += f"Description: {schema_description}\nColumns:\n"
     for col in columns:
-        doc += f"- {col['name']} ({col['type']}): {col['description']}\n"
+        desc = col.get("description") or existing_col_desc.get(col["name"], "")
+        doc += f"- {col['name']} ({col['type']}): {desc}\n"
     if sample_queries:
         doc += "Sample Questions:\n"
         for sq in sample_queries:
@@ -176,15 +192,18 @@ def _warm_cache():
                 _SCHEMA_CACHE[table_name] = doc
                 # Reconstruct _TABLE_METADATA from the document text
                 cols = []
+                bdef = None
                 for line in doc.split("\n"):
-                    if line.startswith("- ") and "(" in line:
+                    if line.startswith("Business Definition: "):
+                        bdef = line.split("Business Definition: ", 1)[1].strip()
+                    elif line.startswith("- ") and "(" in line:
                         col_name = line.split("- ")[1].split(" (")[0].strip()
                         cols.append(col_name)
                 _TABLE_METADATA[table_name] = {
                     "columns": cols,
                     "owner": meta.get("owner"),
                     "sensitivity": meta.get("sensitivity"),
-                    "business_definition": None,
+                    "business_definition": bdef,
                 }
 
         glossary_docs = glossary_collection.get()
