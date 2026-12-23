@@ -11,6 +11,7 @@ from functools import lru_cache
 from typing import Any
 
 from .data_sources import KINDS, DataSource, Table
+from .libraries import load
 
 log = logging.getLogger(__name__)
 
@@ -28,9 +29,7 @@ def _text(table: Table) -> str:
 
 @lru_cache(maxsize=1)
 def _client() -> Any:
-    import chromadb  # only needed for many tables, and slow to load
-
-    return chromadb.EphemeralClient()
+    return load("chromadb").EphemeralClient()  # only needed for many tables
 
 
 def _collection(source: DataSource) -> Any:

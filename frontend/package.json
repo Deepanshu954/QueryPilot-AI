@@ -9,10 +9,9 @@
     "lint": "eslint .",
     "preview": "vite preview",
     "test": "vitest run",
-    "test:e2e": "playwright test"
+    "test:e2e": "npm run build && playwright test"
   },
   "dependencies": {
-    "axios": "^1.18.0",
     "chart.js": "^4.5.1",
     "framer-motion": "^12.40.0",
     "lucide-react": "^1.20.0",

@@ -6,6 +6,8 @@ import re
 import time
 from typing import Any, Optional
 
+from .libraries import load
+
 log = logging.getLogger(__name__)
 
 GEMINI_MODELS = ("gemini-flash-lite-latest", "gemini-3-flash-preview", "gemini-3.1-flash-lite", "gemini-flash-latest")
@@ -75,19 +77,16 @@ class Ai:
 
     def _ask_gemini(self, prompt: str, key: str) -> tuple[Optional[str], str]:
         """The reply, or None and the kind of the last problem."""
-        from langchain_core.messages import HumanMessage
-        from langchain_google_genai import ChatGoogleGenerativeAI
-
         kind = "busy"
         end = time.monotonic() + SECONDS_IN_ALL
         for position, model in enumerate(self._models()):
             name = f"{model} {hash(key)}"
             if name not in self._clients:
-                self._clients[name] = ChatGoogleGenerativeAI(model=model, google_api_key=key, temperature=TEMPERATURE, max_retries=1, timeout=SECONDS_PER_REPLY)
+                self._clients[name] = load("langchain_google_genai").ChatGoogleGenerativeAI(model=model, google_api_key=key, temperature=TEMPERATURE, max_retries=1, timeout=SECONDS_PER_REPLY)
             # The first model gets two more chances when it is busy, the others one each.
             for pause in (*PAUSES, None) if position == 0 else (None,):
                 try:
-                    reply = text_of(self._clients[name].invoke([HumanMessage(content=prompt)]).content)
+                    reply = text_of(self._clients[name].invoke(prompt).content)
                     self._works = model
                     return reply, ""
                 except Exception as error:
@@ -103,12 +102,9 @@ class Ai:
         return None, kind
 
     def _ask_groq(self, prompt: str) -> str:
-        from langchain_core.messages import HumanMessage
-        from langchain_groq import ChatGroq
-
         if "groq" not in self._clients:
-            self._clients["groq"] = ChatGroq(model=os.environ.get("GROQ_MODEL", GROQ_MODEL), temperature=TEMPERATURE, timeout=SECONDS_PER_REPLY, max_retries=1)
-        return text_of(self._clients["groq"].invoke([HumanMessage(content=prompt)]).content)
+            self._clients["groq"] = load("langchain_groq").ChatGroq(model=os.environ.get("GROQ_MODEL", GROQ_MODEL), temperature=TEMPERATURE, timeout=SECONDS_PER_REPLY, max_retries=1)
+        return text_of(self._clients["groq"].invoke(prompt).content)
 
 
 ai = Ai()

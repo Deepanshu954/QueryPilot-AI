@@ -64,7 +64,24 @@ class TestFindings(unittest.TestCase):
         self.assertIn("📈 Upward Trend", self.titles([-210 + 10 * i for i in range(12)]))
 
 
+    def test_single_records_have_no_trend(self):
+        # Several rows per day are records or groups, and their order inside a day means nothing.
+        days = [f"2026-01-{1 + i // 4:02}" for i in range(80)]
+        records = frame(days, [100.0 - i for i in range(80)])
+        self.assertEqual([f["title"] for f in an.findings(records)], [])
+
+    def test_the_usual_range_of_a_positive_number_is_positive(self):
+        text = an.findings(frame([f"2026-01-{i:02}" for i in range(1, 13)], [1, 40, 60, 2, 50, 70, 3, 45, 65, 4, 55, 500]))[1]["description"]
+        self.assertIn("[0, ", text)
+
+
 class TestForecast(unittest.TestCase):
+    def test_the_same_question_gets_the_same_range(self):
+        noise = np.random.default_rng(2).normal(0, 20, 60)
+        first, second = (an.forecast(frame(pd.date_range("2025-01-01", periods=60), 100 + 5 * np.arange(60) + noise)) for _ in range(2))
+        self.assertIn("Prophet", first["model_used"])
+        self.assertEqual(first["confidence_interval"], second["confidence_interval"])
+
     def test_expected_value_covers_30_days_whatever_a_row_is(self):
         # About 1,000 a day. The rows are days, weeks or months; the next 30 days are the same.
         cases = {"D": (1000, 30, "next 30 days"), "W": (7000, 4, "next 4 weeks"), "MS": (30000, 1, "next month")}

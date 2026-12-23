@@ -94,7 +94,7 @@ class Visitor:
     def working_sources(self) -> list[DataSource]:
         sources = [s for s in self.sources() if s.engine]
         if not sources:
-            raise HTTPException(503, "None of your databases answers at the moment.")
+            raise HTTPException(409, "None of your databases answers at the moment.")
         return sources
 
     def count_question(self) -> None:

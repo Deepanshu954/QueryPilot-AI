@@ -8,6 +8,8 @@ from typing import Any, Optional
 import numpy as np
 import pandas as pd
 
+from .libraries import load
+
 log = logging.getLogger(__name__)
 logging.getLogger("cmdstanpy").setLevel(logging.ERROR)
 logging.getLogger("prophet").setLevel(logging.ERROR)
@@ -85,6 +87,8 @@ def findings(df: pd.DataFrame) -> list[dict]:
     time = time_column(df)
     if time:
         df = df.assign(**{time: _as_times(df[time])}).sort_values(time)
+        if df[time].duplicated().any():  # single records or groups: their order inside a day means nothing
+            time = None
     values = df[metric].dropna().astype(float)
 
     deviation = values.std()
@@ -95,6 +99,7 @@ def findings(df: pd.DataFrame) -> list[dict]:
 
     q1, q3 = values.quantile(0.25), values.quantile(0.75)
     low, high = q1 - 1.5 * (q3 - q1), q3 + 1.5 * (q3 - q1)
+    low = max(low, 0) if values.min() >= 0 else low
     outside = values[(values < low) | (values > high)]
     if q3 > q1 and 0 < len(outside) < len(values):
         out.append(_finding("IQR Outliers Found", f"{len(outside)} value(s) in '{metric}' fall outside the usual range [{low:,.0f}, {high:,.0f}].", f"Range: {outside.min():,.0f} to {outside.max():,.0f}", "Compare these values with the rest."))
@@ -155,8 +160,7 @@ def _choose_method(times: pd.Series, values: pd.Series) -> tuple[str, str]:
         if by_month.std() / abs(values.mean()) > 0.1:
             return "prophet", "a yearly rhythm"
     try:
-        from statsmodels.tsa.stattools import adfuller
-
+        adfuller = load("statsmodels.tsa.stattools").adfuller
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")  # it warns about every perfectly regular series
             steady = adfuller(values.values, autolag="AIC")[1] < 0.05
@@ -185,18 +189,15 @@ def _by_line(values: pd.Series, steps: int) -> tuple[np.ndarray, np.ndarray]:
 
 
 def _by_smoothing(values: pd.Series, steps: int) -> tuple[np.ndarray, np.ndarray]:
-    from statsmodels.tsa.holtwinters import ExponentialSmoothing
-
-    model = ExponentialSmoothing(values.values.astype(float), trend=None, initialization_method="estimated").fit()
+    model = load("statsmodels.tsa.holtwinters").ExponentialSmoothing(values.values.astype(float), trend=None, initialization_method="estimated").fit()
     return np.asarray(model.forecast(steps)), np.asarray(model.simulate(steps, repetitions=1000, error="add", random_state=0)).reshape(steps, -1)
 
 
 def _by_prophet(times: pd.Series, values: pd.Series, future: pd.DatetimeIndex, gap_days: int, seasonal: bool) -> tuple[np.ndarray, np.ndarray]:
-    from prophet import Prophet
-
-    model = Prophet(yearly_seasonality=seasonal, weekly_seasonality=gap_days == 1 and len(values) >= 21, daily_seasonality=False)
+    model = load("prophet").Prophet(yearly_seasonality=seasonal, weekly_seasonality=gap_days == 1 and len(values) >= 21, daily_seasonality=False)
     model.fit(pd.DataFrame({"ds": times.values, "y": values.values}))
     ahead = pd.DataFrame({"ds": future})
+    np.random.seed(0)  # Prophet draws its possible futures from here: the same question gets the same range
     return model.predict(ahead)["yhat"].values, model.predictive_samples(ahead)["yhat"]
 
 
@@ -271,18 +272,14 @@ def drivers(df: pd.DataFrame) -> dict[str, Any]:
     if features.shape[1] == 0:
         raise NotPossible("There are no other columns that could explain the number.")
 
-    import shap
-    import xgboost as xgb
-    from sklearn.model_selection import cross_val_score
-
     target = df[metric].astype(float)
-    model = xgb.XGBRegressor(n_estimators=50, max_depth=3, random_state=0)
+    model = load("xgboost").XGBRegressor(n_estimators=50, max_depth=3, random_state=0)
     # Judged on rows it has not learned from: 1 is perfect, 0 is no better than the average.
-    quality = float(np.mean(cross_val_score(model, features, target, cv=5, scoring="r2")))
+    quality = float(np.mean(load("sklearn.model_selection").cross_val_score(model, features, target, cv=5, scoring="r2")))
     if quality < 0.1:
         raise NotPossible(f"The other columns do not explain {metric}. A model that uses them is no better than the average.")
     model.fit(features, target)
-    contributions = np.asarray(shap.TreeExplainer(model).shap_values(features))
+    contributions = np.asarray(load("shap").TreeExplainer(model).shap_values(features))
     impact = np.abs(contributions).mean(axis=0)
     mean = abs(target.mean())
 

@@ -24,6 +24,16 @@ class ForecastResult(BaseModel):
     forecast_data: dict[str, Any] = Field(default_factory=dict)
 
 
+class ColumnInfo(BaseModel):
+    """What the page needs to know to show a column well."""
+
+    name: str
+    kind: str  # "number", "time", "id" or "text"
+    adds_up: bool  # a sum or a count does, an average does not
+    unit: Optional[str] = None
+    total: Optional[float] = None
+
+
 class DashboardChart(BaseModel):
     id: str
     type: str  # "line", "bar", "pie" or "metric"
@@ -47,6 +57,7 @@ class ChatResponse(BaseModel):
     database: Optional[str] = None
     execution_plan: Optional[str] = None
     query_results: Optional[list[dict[str, Any]]] = None
+    columns: list[ColumnInfo] = Field(default_factory=list)
     cut: bool = False  # the database had more rows than are shown
     dashboard: Optional[DashboardConfig] = None
     insights: list[Insight] = Field(default_factory=list)
@@ -81,6 +92,7 @@ class AgentState(BaseModel):
 
     rows: Optional[Any] = None  # a pandas DataFrame
     query_results: Optional[list[dict[str, Any]]] = None
+    columns: list[dict[str, Any]] = Field(default_factory=list)
     cut: bool = False
 
     insights: list[dict[str, Any]] = Field(default_factory=list)

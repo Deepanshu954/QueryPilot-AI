@@ -1,0 +1,63 @@
+"""What a column of a result means: may it be added up, and in which unit is it?"""
+
+import unittest
+
+from backend.columns import describe_columns
+from backend.data_sources import demo_source
+from backend.database import run_query
+
+
+class TestColumns(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.demo = demo_source()
+
+    def columns(self, sql, cut=False):
+        rows = run_query(self.demo.engine, sql).rows
+        return {c["name"]: c for c in describe_columns(rows, sql, self.demo, cut)}
+
+    def totals(self, sql, **more):
+        return {name: c["total"] for name, c in self.columns(sql, **more).items() if c["total"] is not None}
+
+    def test_kinds(self):
+        kinds = {n: c["kind"] for n, c in self.columns("SELECT * FROM sales LIMIT 5").items()}
+        self.assertEqual(kinds, {"id": "id", "date": "time", "product_id": "id", "region": "text", "quantity": "number", "revenue": "number", "category": "text"})
+
+    def test_sums_and_counts_add_up(self):
+        self.assertEqual(self.totals("SELECT region, SUM(revenue) AS revenue, COUNT(*) AS sales FROM sales GROUP BY region"), {"revenue": 32632140, "sales": 1244})
+
+    def test_averages_and_the_like_do_not(self):
+        for what in ("AVG(revenue) AS revenue", "MAX(revenue) AS revenue", "COUNT(DISTINCT product_id) AS products", "SUM(revenue) / SUM(quantity) AS revenue", "100.0 * SUM(revenue) / 32632140 AS share", "SUM(SUM(revenue)) OVER (ORDER BY region) AS running", "ROUND(AVG(revenue), 2) AS revenue"):
+            self.assertEqual(self.totals(f"SELECT region, {what} FROM sales GROUP BY region"), {}, what)
+
+    def test_sums_in_a_wrapper_still_add_up(self):
+        for what in ("ROUND(SUM(revenue), 0)", "COALESCE(SUM(revenue), 0)", "CAST(SUM(revenue) AS INTEGER)", "SUM(CASE WHEN quantity > 0 THEN revenue ELSE 0 END)"):
+            self.assertEqual(self.totals(f"SELECT region, {what} AS revenue FROM sales GROUP BY region"), {"revenue": 32632140}, what)
+
+    def test_a_column_from_an_inner_query_is_followed(self):
+        inner = "WITH m AS (SELECT region, {} AS x FROM sales GROUP BY region) SELECT region, x FROM m"
+        self.assertEqual(self.totals(inner.format("SUM(revenue)")), {"x": 32632140})
+        self.assertEqual(self.totals(inner.format("AVG(revenue)")), {})
+
+    def test_a_single_row_is_its_own_total(self):
+        self.assertAlmostEqual(self.totals("SELECT AVG(price) AS average_price FROM products")["average_price"], 5105)
+
+    def test_plain_records_and_cut_results_have_no_totals(self):
+        self.assertEqual(self.totals("SELECT * FROM sales LIMIT 5"), {})
+        self.assertEqual(self.totals("SELECT id, SUM(revenue) AS revenue FROM sales GROUP BY id", cut=True), {})
+
+    def test_the_unit_comes_from_the_description_of_the_table(self):
+        columns = self.columns("SELECT region, SUM(revenue) AS money, SUM(quantity) AS items, COUNT(revenue) AS sales, AVG(revenue) AS average FROM sales GROUP BY region")
+        self.assertEqual({n: c["unit"] for n, c in columns.items()}, {"region": None, "money": "$", "items": None, "sales": None, "average": "$"})
+
+    def test_a_large_number_without_a_unit_has_none(self):
+        from backend.data_sources import connect_source
+        from backend.tests.helpers import sqlite_address
+
+        source = connect_source("Web", "SQLite", sqlite_address("CREATE TABLE visits(day TEXT, revenue INT); INSERT INTO visits VALUES ('2026-01-01', 5000000);"))
+        sql = "SELECT SUM(revenue) AS revenue FROM visits"
+        self.assertIsNone(describe_columns(run_query(source.engine, sql).rows, sql, source, False)[0]["unit"])
+
+
+if __name__ == "__main__":
+    unittest.main()

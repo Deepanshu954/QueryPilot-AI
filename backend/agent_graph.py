@@ -21,6 +21,7 @@ from langgraph.graph import END, StateGraph
 
 from .ai import AiProblem, ai
 from .analysis import MIN_ROWS_FOR_DRIVERS, NotPossible, findings, forecast, metric_column, time_column
+from .columns import describe_columns
 from .data_sources import DataSource, NoSuchTable, pick_source
 from .database import MAX_ROWS_FOR_ANALYSIS, MAX_SECONDS, QueryFailed, records, run_query
 from .models import AgentState, ChatResponse, DashboardConfig
@@ -216,7 +217,7 @@ def execute(state: AgentState) -> dict:
             state.source.problem = str(failed)
         return {"problem": failed.kind, "problem_message": str(failed)}
     state.source.problem = None
-    return {"rows": result.rows, "query_results": records(result.rows), "cut": result.cut}
+    return {"rows": result.rows, "query_results": records(result.rows), "columns": describe_columns(result.rows, state.sql_query, state.source, result.cut), "cut": result.cut}
 
 
 # ============================================================
@@ -419,6 +420,7 @@ def answer(question: str, sources: list[DataSource], previous: Optional[str] = N
         database=source.name if source else None,
         execution_plan=state.get("query_plan"),
         query_results=state.get("query_results"),
+        columns=state.get("columns", []),
         cut=state.get("cut", False),
         dashboard=DashboardConfig(**state["dashboard"]) if state.get("dashboard") else None,
         insights=state.get("insights", []),

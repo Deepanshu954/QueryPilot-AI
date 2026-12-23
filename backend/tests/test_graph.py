@@ -28,6 +28,7 @@ class TestNormalWay(GraphTest):
         self.assertEqual(reply["query_results"][0], {"region": "North America", "revenue": 12412440.0})
         self.assertEqual((reply["answer"], reply["database"], reply["sql_ran"], reply["cut"]), ("North America leads.", "Demo Sales Warehouse", True, False))
         self.assertEqual(reply["dashboard"]["charts"][0]["type"], "bar")
+        self.assertEqual(reply["columns"][1], {"name": "revenue", "kind": "number", "adds_up": True, "unit": "$", "total": 32632140.0})
         self.assertEqual(reply["business_context"], [{"term": "sales", "definition": "One row per completed sale, January 2024 to June 2026."}])
 
     def test_steps_are_reported_when_they_begin(self):
