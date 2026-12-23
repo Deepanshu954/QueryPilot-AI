@@ -1,279 +1,82 @@
-import os
-import chromadb
-from typing import List, Dict, Any, Optional
+"""What the AI is told about the connected databases.
 
-# Use /tmp on read-only serverless filesystems (e.g., Vercel Functions) unless overridden
-_default_chroma_path = "/tmp/chroma_db" if os.environ.get("VERCEL") else "./chroma_db"
-chroma_client = chromadb.PersistentClient(path=os.environ.get("CHROMA_DB_PATH", _default_chroma_path))
+With few tables, all of them go into the prompt. With many, ChromaDB finds the ones whose descriptions are
+closest to the question. It keeps its texts in memory only: they are written anew from the connected
+databases, so it never knows a table that is gone.
+"""
 
-# Create or get collections
-schema_collection = chroma_client.get_or_create_collection(name="db_schemas")
-glossary_collection = chroma_client.get_or_create_collection(name="business_glossary")
+import logging
+import re
+from functools import lru_cache
+from typing import Any
 
-# --- In-Memory Cache for fast lookups (bypasses vector search for small schemas) ---
-_SCHEMA_CACHE: Dict[str, str] = {}
-_GLOSSARY_CACHE: Dict[str, str] = {}
+from .data_sources import KINDS, DataSource, Table
 
-# --- Structured metadata for governance & SQL validation ---
-_TABLE_METADATA: Dict[str, Dict[str, Any]] = {}
-# Maps table_name -> {"columns": ["col1", "col2"], "owner": ..., "sensitivity": ...}
+log = logging.getLogger(__name__)
 
-
-def add_schema_info(
-    table_name: str,
-    schema_description: str,
-    columns: List[Dict[str, str]],
-    owner: Optional[str] = None,
-    business_definition: Optional[str] = None,
-    sample_queries: Optional[List[str]] = None,
-    sensitivity: Optional[str] = None,
-):
-    """
-    Adds table schema info to the vector store, in-memory cache, AND structured metadata.
-    
-    columns: list of dicts like [{"name": "revenue", "type": "numeric", "description": "Total revenue"}]
-    owner: team/department that owns this table (e.g. "finance")
-    business_definition: plain-English definition (e.g. "completed purchase")
-    sample_queries: example SQL questions users might ask
-    sensitivity: data classification (e.g. "PII", "internal", "public")
-    """
-    existing_meta = _TABLE_METADATA.get(table_name, {})
-    existing_doc = _SCHEMA_CACHE.get(table_name, "")
-    owner = owner if owner is not None else existing_meta.get("owner")
-    business_definition = business_definition if business_definition is not None else existing_meta.get("business_definition")
-    sensitivity = sensitivity if sensitivity is not None else existing_meta.get("sensitivity")
-
-    # Preserve curated column descriptions when live DB introspection provides empty strings
-    existing_col_desc = {}
-    for line in existing_doc.splitlines():
-        if line.startswith("- ") and " (" in line and "): " in line:
-            cname = line.split("- ", 1)[1].split(" (", 1)[0].strip()
-            cdesc = line.split("): ", 1)[1].strip()
-            if cdesc:
-                existing_col_desc[cname] = cdesc
-
-    doc = f"Table: {table_name}\n"
-    if owner:
-        doc += f"Owner: {owner}\n"
-    if business_definition:
-        doc += f"Business Definition: {business_definition}\n"
-    if sensitivity:
-        doc += f"Data Sensitivity: {sensitivity}\n"
-    doc += f"Description: {schema_description}\nColumns:\n"
-    for col in columns:
-        desc = col.get("description") or existing_col_desc.get(col["name"], "")
-        doc += f"- {col['name']} ({col['type']}): {desc}\n"
-    if sample_queries:
-        doc += "Sample Questions:\n"
-        for sq in sample_queries:
-            doc += f"  - {sq}\n"
-
-    # Populate in-memory text cache (for LLM context)
-    _SCHEMA_CACHE[table_name] = doc
-
-    # Populate structured metadata (for SQL validation)
-    _TABLE_METADATA[table_name] = {
-        "columns": [col["name"] for col in columns],
-        "owner": owner,
-        "sensitivity": sensitivity,
-        "business_definition": business_definition,
-    }
-
-    # Also write to ChromaDB for larger-scale use
-    meta = {"table": table_name}
-    if owner:
-        meta["owner"] = owner
-    if sensitivity:
-        meta["sensitivity"] = sensitivity
-    schema_collection.upsert(
-        documents=[doc],
-        metadatas=[meta],
-        ids=[f"schema_{table_name}"],
-    )
+TABLES_IN_PROMPT = 30  # up to here, the AI sees every table
+TABLES_FOUND = 12  # above it, the AI sees the best matches
 
 
-def add_business_glossary(term: str, definition: str, logic: str):
-    """Adds KPI definitions and business terms to both cache and vector store."""
-    doc = f"Term: {term}\nDefinition: {definition}\nLogic: {logic}"
-
-    _GLOSSARY_CACHE[term] = doc
-
-    glossary_collection.upsert(
-        documents=[doc],
-        metadatas=[{"term": term}],
-        ids=[f"term_{term.replace(' ', '_')}"],
-    )
+def _text(table: Table) -> str:
+    lines = [f"Table: {table.name}"]
+    if table.about:
+        lines.append(f"About: {table.about}")
+    lines += [f"- {c.name} ({c.type})" + (f": {c.about}" if c.about else "") for c in table.columns]
+    return "\n".join(lines)
 
 
-def remove_schema_info(table_names: List[str]):
-    """Removes table schemas from in-memory caches and ChromaDB."""
-    if not table_names:
-        return
-    ids_to_delete = []
-    for t_name in table_names:
-        _SCHEMA_CACHE.pop(t_name, None)
-        _TABLE_METADATA.pop(t_name, None)
-        ids_to_delete.append(f"schema_{t_name}")
+@lru_cache(maxsize=1)
+def _client() -> Any:
+    import chromadb  # only needed for many tables, and slow to load
+
+    return chromadb.EphemeralClient()
+
+
+def _collection(source: DataSource) -> Any:
+    """The descriptions of one database, written when they are first searched."""
+    collection = _client().get_or_create_collection(name=f"tables_{source.id}")
+    if collection.count() != len(source.tables):
+        collection.upsert(ids=list(source.tables), documents=[_text(t) for t in source.tables.values()])
+    return collection
+
+
+def _words(text: str) -> set[str]:
+    """Words without their endings, so that “invoices” finds “invoice”."""
+    return {w[:-1] if w.endswith("s") and len(w) > 3 else w for w in re.findall(r"[a-z]+", re.sub(r"([a-z])([A-Z])", r"\1 \2", text).replace("_", " ").lower()) if len(w) > 2}
+
+
+def _closest_tables(source: DataSource, question: str) -> list[Table]:
     try:
-        schema_collection.delete(ids=ids_to_delete)
-    except Exception as e:
-        print(f"Error deleting schema info from ChromaDB: {e}")
+        found = _collection(source).query(query_texts=[question], n_results=TABLES_FOUND)
+        return [source.tables[name] for name in found["ids"][0]]
+    except Exception as error:  # a search aid must never stop a question
+        log.warning("ChromaDB is not available, comparing words instead: %s", error)
+        asked = _words(question)
+        ranked = sorted(source.tables.values(), key=lambda t: len(asked & _words(_text(t))), reverse=True)
+        return ranked[:TABLES_FOUND]
 
 
-def get_all_schema_context() -> str:
-    """
-    Returns ALL schema and glossary descriptions concatenated from cache.
-    Fast path for small schemas — no embedding/vector search needed.
-    """
-    context = "Database Schemas:\n"
-    for doc in _SCHEMA_CACHE.values():
-        context += f"\n{doc}\n"
-
-    context += "\nBusiness Glossary:\n"
-    for doc in _GLOSSARY_CACHE.values():
-        context += f"\n{doc}\n"
-
-    return context
-
-
-def get_table_metadata() -> Dict[str, Dict[str, Any]]:
-    """Returns structured table metadata for SQL validation (table names, column names)."""
-    return _TABLE_METADATA
+def describe(sources: list[DataSource], question: str) -> str:
+    """The part of a prompt that lists databases, tables and columns."""
+    search = sum(len(s.tables) for s in sources) > TABLES_IN_PROMPT
+    parts = []
+    for source in sources:
+        tables = list(source.tables.values())
+        heading = f'Database "{source.name}" ({KINDS.get(source.dialect, source.dialect)})'
+        if search and len(tables) > TABLES_FOUND:
+            heading += f", the {TABLES_FOUND} best matches of {len(tables)} tables"
+            tables = _closest_tables(source, question)
+        parts.append("\n\n".join([f"{heading}:", *(_text(t) for t in tables)]))
+        if source.glossary:
+            parts.append("Terms:\n" + "\n".join(f"- {term}: {meaning}" for term, meaning in source.glossary.items()))
+    return "\n\n".join(parts)
 
 
-def search_schema(query: str, n_results: int = 3) -> str:
-    """Searches for relevant schemas based on the natural language query."""
-    if len(_SCHEMA_CACHE) <= 10:
-        context = "Relevant Database Schemas:\n"
-        for doc in _SCHEMA_CACHE.values():
-            context += f"\n{doc}\n"
-        return context
-
-    try:
-        results = schema_collection.query(query_texts=[query], n_results=n_results)
-        context = "Relevant Database Schemas:\n"
-        if results["documents"] and len(results["documents"][0]) > 0:
-            for doc in results["documents"][0]:
-                context += f"\n{doc}\n"
-        return context
-    except Exception as e:
-        print(f"Schema search error: {e}")
-        return "No schema context found."
-
-
-def search_glossary(query: str, n_results: int = 2) -> str:
-    """Searches for relevant KPI definitions."""
-    if len(_GLOSSARY_CACHE) <= 10:
-        context = "Relevant Business Glossary:\n"
-        for doc in _GLOSSARY_CACHE.values():
-            context += f"\n{doc}\n"
-        return context
-
-    try:
-        results = glossary_collection.query(query_texts=[query], n_results=n_results)
-        context = "Relevant Business Glossary:\n"
-        if results["documents"] and len(results["documents"][0]) > 0:
-            for doc in results["documents"][0]:
-                context += f"\n{doc}\n"
-        return context
-    except Exception as e:
-        print(f"Glossary search error: {e}")
-        return "No glossary context found."
-
-
-def _warm_cache():
-    """Loads existing ChromaDB documents into the in-memory cache on startup."""
-    try:
-        schema_docs = schema_collection.get()
-        if schema_docs and schema_docs["documents"]:
-            for i, doc in enumerate(schema_docs["documents"]):
-                meta = schema_docs["metadatas"][i] if schema_docs["metadatas"] else {}
-                table_name = meta.get("table", f"table_{i}")
-                _SCHEMA_CACHE[table_name] = doc
-                # Reconstruct _TABLE_METADATA from the document text
-                cols = []
-                bdef = None
-                for line in doc.split("\n"):
-                    if line.startswith("Business Definition: "):
-                        bdef = line.split("Business Definition: ", 1)[1].strip()
-                    elif line.startswith("- ") and "(" in line:
-                        col_name = line.split("- ")[1].split(" (")[0].strip()
-                        cols.append(col_name)
-                _TABLE_METADATA[table_name] = {
-                    "columns": cols,
-                    "owner": meta.get("owner"),
-                    "sensitivity": meta.get("sensitivity"),
-                    "business_definition": bdef,
-                }
-
-        glossary_docs = glossary_collection.get()
-        if glossary_docs and glossary_docs["documents"]:
-            for i, doc in enumerate(glossary_docs["documents"]):
-                meta = glossary_docs["metadatas"][i] if glossary_docs["metadatas"] else {}
-                term = meta.get("term", f"term_{i}")
-                _GLOSSARY_CACHE[term] = doc
-    except Exception as e:
-        print(f"Cache warm-up error: {e}")
-
-
-# Pre-populate with sample data for demonstration if empty
-def init_sample_data():
-    try:
-        if schema_collection.count() == 0:
-            add_schema_info(
-                table_name="sales",
-                schema_description="Contains all historical sales transactions.",
-                owner="finance",
-                business_definition="A completed purchase transaction recorded at POS or online.",
-                sensitivity="internal",
-                sample_queries=[
-                    "Show total revenue by region",
-                    "What were monthly sales last quarter?",
-                    "Which product category has the highest demand?",
-                ],
-                columns=[
-                    {"name": "id", "type": "int", "description": "Transaction ID"},
-                    {"name": "date", "type": "date", "description": "Date of sale"},
-                    {"name": "product_id", "type": "int", "description": "ID of product sold"},
-                    {"name": "region", "type": "varchar", "description": "Region of sale (e.g., North India)"},
-                    {"name": "quantity", "type": "int", "description": "Number of items sold"},
-                    {"name": "revenue", "type": "numeric", "description": "Total revenue from sale"},
-                    {"name": "category", "type": "varchar", "description": "Product category"},
-                ],
-            )
-            add_schema_info(
-                table_name="products",
-                schema_description="Product catalog.",
-                owner="product_ops",
-                business_definition="Master list of all sellable items.",
-                sensitivity="public",
-                sample_queries=["List all products", "What is the price of Product A?"],
-                columns=[
-                    {"name": "product_id", "type": "int", "description": "Product ID"},
-                    {"name": "name", "type": "varchar", "description": "Product name (e.g., Product A)"},
-                    {"name": "price", "type": "numeric", "description": "Current price"},
-                ],
-            )
-
-            add_business_glossary(
-                term="Demand",
-                definition="The total quantity of a product expected to be sold.",
-                logic="SUM(quantity) FROM sales",
-            )
-            add_business_glossary(
-                term="Gross Revenue",
-                definition="Total revenue before any deductions.",
-                logic="SUM(revenue) FROM sales",
-            )
-            add_business_glossary(
-                term="Net Revenue",
-                definition="Revenue after deducting returns and discounts.",
-                logic="SUM(revenue) - SUM(returns) FROM sales (returns column if exists)",
-            )
-        else:
-            _warm_cache()
-    except Exception as e:
-        print(f"Error initializing sample data: {e}")
-
-
-init_sample_data()
+def forget(source: DataSource) -> None:
+    """Removes the descriptions of a database that is no longer connected."""
+    if _client.cache_info().currsize:
+        try:
+            _client().delete_collection(f"tables_{source.id}")
+        except Exception:  # it was never searched
+            pass

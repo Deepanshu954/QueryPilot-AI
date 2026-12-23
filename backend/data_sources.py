@@ -1,156 +1,136 @@
+"""The connected databases: opening them, reading their structure, and choosing one for a query."""
+
 import os
 import re
-from typing import List, Dict, Any
-from sqlalchemy import create_engine, inspect, text
-from .database import normalize_connection_string
-from .vector_store import add_schema_info, remove_schema_info
+import uuid
+from dataclasses import dataclass, field
+from typing import Iterable, Optional
 
-ALLOWED_DB_SCHEMES = {"postgresql", "postgres", "mysql", "sqlite", "snowflake", "bigquery", "mssql"}
+from sqlalchemy import inspect
+from sqlalchemy.engine import Engine
+from sqlalchemy.exc import SQLAlchemyError
+
+from .database import DatabaseProblem, configured_address, hide_passwords, open_engine
+
+KINDS = {"postgresql": "PostgreSQL", "mysql": "MySQL", "sqlite": "SQLite", "mssql": "SQL Server", "snowflake": "Snowflake", "bigquery": "BigQuery"}
 
 
-def _mask_connection_error(msg: str) -> str:
-    """Masks embedded user:password credentials in SQLAlchemy error strings."""
-    return re.sub(r"://([^:@\s]+):([^@\s]+)@", r"://\1:***@", msg)
+class NoSuchTable(Exception):
+    """No connected database has the tables of a query. The message helps the AI to write a better one."""
 
 
-class EnterpriseDataSource:
-    def __init__(self, name: str, source_type: str, connection_string: str):
-        self.name = name
-        self.source_type = source_type
-        self.connection_string = connection_string
-        self.is_connected = False
-        self.engine = None
-        self.metadata_cache = {}
-        
-    def connect(self) -> bool:
-        """Connect to the actual database."""
-        try:
-            conn_str = self.connection_string.strip()
-            if "://" not in conn_str:
-                raise ValueError("Invalid database connection string format.")
-            base_scheme = conn_str.split("://", 1)[0].split("+", 1)[0].lower()
-            if base_scheme not in ALLOWED_DB_SCHEMES:
-                raise ValueError(f"Unsupported database dialect '{base_scheme}'.")
+@dataclass
+class Column:
+    name: str
+    type: str
+    about: str = ""
 
-            conn_str = normalize_connection_string(conn_str)
 
-            connect_args = {"check_same_thread": False} if conn_str.startswith("sqlite") else {}
-            self.engine = create_engine(conn_str, connect_args=connect_args)
-            with self.engine.connect() as conn:
-                # Test connection
-                conn.execute(text("SELECT 1"))
-            self.is_connected = True
-            return True
-        except Exception as e:
-            raise Exception(f"Connection failed: {_mask_connection_error(str(e))}")
+@dataclass
+class Table:
+    name: str
+    columns: list[Column]
+    about: str = ""
 
-    def extract_metadata(self) -> Dict[str, Any]:
-        """Extracts real schema metadata from the connected database."""
-        if not self.is_connected:
-            raise Exception("Source not connected")
-            
-        inspector = inspect(self.engine)
-        tables_data = []
-        
-        table_names = inspector.get_table_names()
-        for t_name in table_names:
-            cols = inspector.get_columns(t_name)
-            col_data = [{"name": c["name"], "type": str(c["type"]), "description": ""} for c in cols]
-            tables_data.append({
-                "name": t_name,
-                "description": f"Table {t_name} extracted from {self.source_type}",
-                "columns": col_data
-            })
-            
-        self.metadata_cache = {"tables": tables_data}
-        return self.metadata_cache
-        
-    def sync_to_chroma(self):
-        """Extracts metadata and syncs it to the centralized ChromaDB registry."""
-        metadata = self.extract_metadata()
-        for table in metadata.get("tables", []):
-            add_schema_info(
-                table_name=table["name"],
-                schema_description=table["description"],
-                columns=table["columns"]
-            )
-        return True
 
-# Simple in-memory registry for connected sources
-_CONNECTED_SOURCES: List[EnterpriseDataSource] = []
+@dataclass
+class DataSource:
+    """One connected database. It owns the description of its tables, so nothing outlives it."""
 
-def add_data_source(name: str, source_type: str, connection_string: str) -> Dict[str, Any]:
+    name: str
+    kind: str
+    engine: Optional[Engine]
+    tables: dict[str, Table]
+    address: str = ""
+    glossary: dict[str, str] = field(default_factory=dict)
+    problem: Optional[str] = None  # why it does not answer at the moment
+    id: str = field(default_factory=lambda: uuid.uuid4().hex)
+
+    @property
+    def dialect(self) -> str:
+        return self.engine.dialect.name if self.engine else "sqlite"
+
+    def close(self) -> None:
+        if self.engine:
+            self.engine.dispose()
+
+
+def _read_tables(engine: Engine) -> dict[str, Table]:
+    """Names and types only. No row is read."""
+    inspector = inspect(engine)
+    names = [*inspector.get_table_names(), *inspector.get_view_names()]
+    return {name: Table(name, [Column(c["name"], str(c["type"]), c.get("comment") or "") for c in inspector.get_columns(name)]) for name in names}
+
+
+def connect_source(name: str, kind: str, address: str) -> DataSource:
+    """Opens a database and reads its structure. Raises DatabaseProblem with a message for the user."""
+    engine = open_engine(address)
     try:
-        # Prevent duplicates
-        for src in _CONNECTED_SOURCES:
-            if src.name == name:
-                return {"success": False, "error": f"A data source named '{name}' already exists."}
-            if src.connection_string == connection_string:
-                return {"success": False, "error": f"This database is already connected as '{src.name}'."}
-
-        source = EnterpriseDataSource(name, source_type, connection_string)
-        source.connect()
-        source.sync_to_chroma()
-        _CONNECTED_SOURCES.append(source)
-        
-        num_tables = len(source.metadata_cache.get("tables", []))
-        num_cols = sum(len(t["columns"]) for t in source.metadata_cache.get("tables", []))
-        
-        return {
-            "success": True, 
-            "stats": {
-                "tables": num_tables, 
-                "columns": num_cols
-            }
-        }
-    except Exception as e:
-        return {"success": False, "error": str(e)}
-
-def get_data_sources() -> List[Dict[str, Any]]:
-    return [
-        {
-            "name": src.name,
-            "type": src.source_type,
-            "connected": src.is_connected
-        }
-        for src in _CONNECTED_SOURCES
-    ]
-
-def remove_data_source(name: str) -> bool:
-    global _CONNECTED_SOURCES
-    removed_tables = set()
-    remaining_sources = []
-    removed = False
-
-    for src in _CONNECTED_SOURCES:
-        if src.name == name:
-            removed = True
-            for t in src.metadata_cache.get("tables", []):
-                removed_tables.add(t["name"])
-            if getattr(src, "engine", None) is not None:
-                try:
-                    src.engine.dispose()
-                except Exception:
-                    pass
-        else:
-            remaining_sources.append(src)
-
-    if not removed:
-        return False
-
-    _CONNECTED_SOURCES[:] = remaining_sources
-    active_tables = {
-        t["name"]
-        for src in _CONNECTED_SOURCES
-        for t in src.metadata_cache.get("tables", [])
-    }
-    orphaned_tables = sorted(removed_tables - active_tables)
-    if orphaned_tables:
-        remove_schema_info(orphaned_tables)
-    return True
+        tables = _read_tables(engine)
+    except (SQLAlchemyError, NotImplementedError) as error:
+        engine.dispose()
+        raise DatabaseProblem(f"The tables cannot be read: {hide_passwords(str(error)).splitlines()[0]}") from error
+    if not tables:
+        engine.dispose()
+        raise DatabaseProblem("The database answers, but it has no tables that this account can see.")
+    return DataSource(name, kind or KINDS.get(engine.dialect.name, engine.dialect.name), engine, tables, str(address))
 
 
-_DEFAULT_INITIALIZED = False
+# ============================================================
+# Which database gets the query?
+# ============================================================
+
+
+def pick_source(sources: list[DataSource], tables: set[str], named: Optional[str]) -> DataSource:
+    """The database the AI named, if it has the tables. Otherwise the newest one that has all of them."""
+    if not sources:
+        raise NoSuchTable("No database is connected.")
+
+    def has_all(source: DataSource) -> bool:
+        return tables <= {t.lower() for t in source.tables}
+
+    wanted = re.sub(r"[^\w]+", " ", named or "").strip().lower()
+    for source in sources:
+        if wanted and re.sub(r"[^\w]+", " ", source.name).strip().lower() == wanted and has_all(source):
+            return source
+    for source in reversed(sources):
+        if has_all(source):
+            return source
+
+    def owners(table: str) -> str:
+        found = [s.name for s in sources if table in {t.lower() for t in s.tables}]
+        return f"{table} is in {' and '.join(found)}" if found else f"{table} does not exist"
+
+    available = "; ".join(f"{s.name}: {', '.join(_few(s.tables))}" for s in sources)
+    raise NoSuchTable(f"No single database has all of these tables: {', '.join(owners(t) for t in sorted(tables))}. A query can use one database only. Available tables: {available}.")
+
+
+def _few(names: Iterable[str], most: int = 40) -> list[str]:
+    names = sorted(names)
+    return names if len(names) <= most else [*names[:most], f"and {len(names) - most} more"]
+
+
+# ============================================================
+# The database everybody starts with
+# ============================================================
+
+DEMO_NAME = "Demo Sales Warehouse"
+
+_DEMO_ABOUT = {
+    "sales": "One row per completed sale, January 2024 to June 2026.",
+    "products": "The four products that are sold.",
+    "sales.id": "one per sale",
+    "sales.date": "day of the sale, as text: YYYY-MM-DD",
+    "sales.product_id": "points to products.product_id",
+    "sales.region": "North America, Europe, Asia-Pacific or Latin America",
+    "sales.quantity": "number of items sold",
+    "sales.revenue": "quantity times price, in dollars",
+    "sales.category": "Software, Infrastructure or Services",
+    "products.product_id": "one per product",
+    "products.name": "for example AI Copilot License",
+    "products.price": "price of one item, in dollars",
+    "products.category": "Software, Infrastructure or Services",
+}
 
 
 def _ensure_demo_sqlite_db() -> str:
@@ -223,25 +203,24 @@ def _ensure_demo_sqlite_db() -> str:
     return db_path
 
 
-def init_default_source() -> None:
-    """Registers the configured DATABASE_URL, or falls back to a built-in demo SQLite warehouse."""
-    global _DEFAULT_INITIALIZED
-    if _CONNECTED_SOURCES:
-        _DEFAULT_INITIALIZED = True
-        return
-    if _DEFAULT_INITIALIZED:
-        return
-    _DEFAULT_INITIALIZED = True
-    try:
-        from .database import DATABASE_URL, engine
-        if DATABASE_URL and engine:
-            dialect_name = engine.dialect.name.lower()
-            source_type = "MySQL" if dialect_name.startswith("mysql") else ("PostgreSQL" if dialect_name.startswith("postgres") else dialect_name.upper())
-            name = f"Primary {source_type}"
-            add_data_source(name, source_type, DATABASE_URL)
-            return
+def demo_source() -> DataSource:
+    """The built-in shop, for a first try without a database of your own."""
+    source = connect_source(DEMO_NAME, "SQLite", f"sqlite:///{_ensure_demo_sqlite_db()}")
+    for table in source.tables.values():
+        table.about = _DEMO_ABOUT.get(table.name, "")
+        for column in table.columns:
+            column.about = _DEMO_ABOUT.get(f"{table.name}.{column.name}", "")
+    source.glossary = {"Demand": "the number of items sold, SUM(quantity)", "Revenue": "money from sales, SUM(revenue)"}
+    return source
 
-        demo_path = _ensure_demo_sqlite_db()
-        add_data_source("Demo Sales Warehouse", "SQLite", f"sqlite:///{demo_path}")
-    except Exception as e:
-        print(f"Default source initialization warning: {_mask_connection_error(str(e))}")
+
+def first_source() -> tuple[DataSource, Optional[str]]:
+    """The database from the settings. If there is none, or it does not answer, the demo shop and the reason."""
+    try:
+        address = configured_address()
+        if address is None:
+            return demo_source(), None
+        kind = KINDS.get(address.get_backend_name(), address.get_backend_name())
+        return connect_source(f"Primary {kind}", kind, address.render_as_string(hide_password=False)), None
+    except DatabaseProblem as problem:
+        return demo_source(), f"The database from the settings is not connected. {problem}"
