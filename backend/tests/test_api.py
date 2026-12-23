@@ -270,6 +270,18 @@ class TestPassword(ApiTest):
         self.assertEqual(visitor.get("/api/sources").status_code, 401)
 
 
+class TestOfficeWithPassword(ApiTest):
+    settings = {"APP_PASSWORD": "open sesame", "QUESTIONS_PER_HOUR": "2"}
+
+    def test_colleagues_behind_one_address_have_a_limit_each(self):
+        def colleague():
+            visitor = self.far()
+            visitor.post("/api/login", json={"password": "open sesame"})
+            return [visitor.post("/api/chat", json={"query": "hi"}).status_code for _ in range(3)]
+
+        self.assertEqual([colleague(), colleague()], [[200, 200, 429]] * 2)
+
+
 class TestOtherWebsites(ApiTest):
     settings = {"ALLOWED_ORIGINS": "https://pages.example, *"}
 

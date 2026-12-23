@@ -107,7 +107,7 @@ class Visitor:
         most = int(os.environ.get("QUESTIONS_PER_HOUR") or 60)
         if self.access == "full" and not os.environ.get("APP_PASSWORD"):
             return  # the owner, on their own computer
-        if not questions.allow(self.address, most):
+        if not questions.allow(self.session.id if self.access == "full" else self.address, most):
             raise HTTPException(429, f"That is enough for now: {most} questions per hour are possible here. Please come back later.")
 
 
