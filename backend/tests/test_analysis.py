@@ -181,6 +181,15 @@ class TestDrivers(unittest.TestCase):
         with self.assertRaisesRegex(an.NotPossible, "do not explain"):
             an.drivers(noise)
 
+    def test_two_servers_on_one_computer_do_not_block_each_other(self):
+        # With all processors for each, the waiting threads of two processes slowed each other down from 0.5 to 46 seconds.
+        import subprocess
+        import sys
+
+        work = "import numpy as np, pandas as pd; from backend.analysis import drivers; r = np.random.default_rng(0); q = r.integers(1, 9, 200); t = pd.DataFrame({'q': q, 'revenue': q * 10.0 + r.normal(0, 1, 200)}); [drivers(t) for _ in range(5)]"
+        both = [subprocess.Popen([sys.executable, "-W", "ignore", "-c", work]) for _ in range(3)]
+        self.assertEqual([process.wait(timeout=45) for process in both], [0, 0, 0])
+
     def test_it_does_not_claim_a_cause(self):
         self.assertIn("does not prove", an.drivers(self.shop(200))["recommendation"])
 

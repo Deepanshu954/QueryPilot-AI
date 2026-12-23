@@ -71,6 +71,24 @@ class TestSqlGuard(unittest.TestCase):
             self.assertIn(result.problem, ("function", "security"), sql)
             self.assertNotIn("Unable", result.message)
 
+    def test_disguised_functions_are_found(self):
+        for sql, dialect in (
+            ('SELECT "pg_sleep"(2)', "postgres"),
+            ('SELECT pg_catalog."pg_read_file"(\'/etc/passwd\')', "postgres"),
+            ("SELECT `SLEEP`(5)", "mysql"),
+            ("SELECT 1 /*!50000 , SLEEP(5) */", "mysql"),  # MySQL runs what stands in such a comment
+            ("SELECT region FROM sales /*! INTO OUTFILE '/tmp/x' */", "mysql"),
+            ("SELECT 1 /*M!100100 , SLEEP(5) */", "mysql"),
+            ("SELECT @@datadir", "mysql"),
+            ("SELECT txid_current(), inet_server_addr()", "postgres"),
+            ("SELECT LAST_INSERT_ID(5)", "mysql"),
+        ):
+            self.assertIsNotNone(check_sql(sql, dialect, None).problem, sql)
+
+    def test_ordinary_comments_and_signs_are_fine(self):
+        for sql in ("SELECT region FROM sales; -- all regions", "/* a plan! */ SELECT region FROM sales", "SELECT region FROM sales WHERE region <> '/*! x */'", "SELECT region FROM sales WHERE region <> '@@x'"):
+            self.assertIsNone(self.kind(sql, "mysql"), sql)
+
     def test_unknown_tables_are_named(self):
         result = check_sql("SELECT name FROM customers", "sqlite", TABLES)
         self.assertEqual(result.problem, "schema")

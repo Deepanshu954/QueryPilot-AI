@@ -88,7 +88,7 @@ Reply with JSON only:
     try:
         reply = _json_in(ai.ask(prompt))
     except AiProblem as problem:
-        return {"intent": "stopped", "final_answer": str(problem)}
+        return {"intent": "stopped", "problem": "ai", "final_answer": str(problem)}
     except ValueError:
         reply = {}
 
@@ -262,9 +262,8 @@ def _asks_for_the_future(question: str) -> bool:
     return bool(re.search(r"\b(forecast|predict|trend|future|projection)", question, re.IGNORECASE))
 
 
-def post_analysis(state: AgentState) -> dict:
-    layout = _background.submit(_chart_layout, state.clarified_query, state.rows)
-
+def _calculate(state: AgentState) -> dict:
+    """Findings, and a forecast if the question is about the future."""
     rows = state.rows
     if state.cut:  # calculations need all rows, not only the ones that are shown
         try:
@@ -284,6 +283,17 @@ def post_analysis(state: AgentState) -> dict:
             out["forecast"] = forecast(rows)
         except NotPossible as reason:
             log.info("No forecast: %s", reason)
+    return out
+
+
+def post_analysis(state: AgentState) -> dict:
+    layout = _background.submit(_chart_layout, state.clarified_query, state.rows)
+
+    try:
+        out = _calculate(state)
+    except Exception:  # unusual data must not cost the answer
+        log.exception("The calculations failed")
+        out = {}
     try:
         out["dashboard"] = layout.result(timeout=LAYOUT_SECONDS)
     except Exception as error:  # charts are an extra: the answer does not wait for them and does not fail with them
@@ -416,6 +426,7 @@ def answer(question: str, sources: list[DataSource], previous: Optional[str] = N
     source, ran = state.get("source"), state.get("query_results") is not None
     return ChatResponse(
         answer=state.get("final_answer") or "There is no answer.",
+        problem=state.get("problem"),
         question=state.get("clarified_query") or question,
         generated_sql=state.get("sql_query"),
         sql_ran=ran,

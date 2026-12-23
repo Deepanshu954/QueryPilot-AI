@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { AlertTriangle, BarChart3, Brain, CheckCircle, ChevronDown, ChevronRight, HelpCircle, Loader2, TrendingUp } from 'lucide-react';
+import { AlertTriangle, BarChart3, Brain, CheckCircle, ChevronDown, ChevronRight, HelpCircle, Loader2, RotateCcw, TrendingUp } from 'lucide-react';
 import { request } from '../lib/api';
 import { cards } from '../lib/charts';
 import DataTable from './DataTable';
@@ -105,9 +105,10 @@ export default function Answer({ data, onAsk, onChange, onShowCharts, busy }) {
 
   return (
     <>
-      <div className="executive-summary">
-        <div className="summary-title">Executive Summary</div>
+      <div className={`executive-summary ${data.problem ? 'without' : ''}`}>
+        <div className="summary-title">{data.problem ? 'No answer this time' : 'Executive Summary'}</div>
         <div className="summary-text">{data.answer}</div>
+        {['ai', 'connection', 'timeout'].includes(data.problem) && <button className="link-button" disabled={busy} onClick={() => onAsk(data.question)}><RotateCcw size={14} /> Try again</button>}
       </div>
       <Cards columns={data.columns} />
 

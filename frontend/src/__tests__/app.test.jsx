@@ -143,11 +143,23 @@ describe('asking', () => {
     expect(questions().map((q) => q.query)).toEqual(['Show revenue by region', 'Show revenue by region']);
   });
 
+  it('offers to try again when the AI was away', async () => {
+    routes['POST /api/chat/stream'] = { ...REGIONS, answer: 'The AI is busy.', problem: 'ai', generated_sql: null, sql_ran: false, query_results: null, columns: [], dashboard: null };
+    render(<App />);
+    await ask('Show revenue by region');
+    expect(await screen.findByText('The AI is busy.')).toBeInTheDocument();
+    expect(screen.queryByText('Executive Summary')).not.toBeInTheDocument();
+    routes['POST /api/chat/stream'] = REGIONS;
+    fireEvent.click(screen.getByRole('button', { name: /Try again/i }));
+    expect(await screen.findByText('North America leads.')).toBeInTheDocument();
+  });
+
   it('never calls a refused query safe', async () => {
-    routes['POST /api/chat/stream'] = { ...REGIONS, answer: 'I can only read data.', generated_sql: 'DELETE FROM sales', sql_ran: false, database: null, query_results: null, columns: [], dashboard: null };
+    routes['POST /api/chat/stream'] = { ...REGIONS, answer: 'I can only read data.', problem: 'security', generated_sql: 'DELETE FROM sales', sql_ran: false, database: null, query_results: null, columns: [], dashboard: null };
     render(<App />);
     await ask('delete all sales');
     await screen.findByText('I can only read data.');
+    expect(screen.queryByText('Executive Summary')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /SQL Transparency/i }));
     expect(screen.getByText(/This query did not run/i)).toBeInTheDocument();
     expect(screen.queryByText(/read-only on/i)).not.toBeInTheDocument();

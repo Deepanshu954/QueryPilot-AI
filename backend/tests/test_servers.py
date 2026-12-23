@@ -127,6 +127,13 @@ class TestMySql(ServerChecks, unittest.TestCase):
     month = "DATE_FORMAT(sold, '%Y-%m')"
     sleep = "SELECT COUNT(*) FROM information_schema.columns a, information_schema.columns b, information_schema.columns c"
 
+    def test_comments_that_mysql_runs_do_not_pass_the_guard(self):
+        from backend.sql_guard import check_sql
+
+        sql = "SELECT 1 /*!50000 + 1 */ AS x"
+        self.assertEqual(db.run_query(self.engine, sql).rows["x"][0], 2)  # MySQL really runs it
+        self.assertEqual(check_sql(sql, "mysql", None).problem, "security")
+
 
 if __name__ == "__main__":
     unittest.main()

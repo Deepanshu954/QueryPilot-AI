@@ -66,6 +66,12 @@ class TestRowsForThePage(unittest.TestCase):
         self.assertEqual(db.records(rows)[1], {"day": None, "month": "2026-02-01", "moment": "2026-02-01T00:00:00", "amount": None, "key": None, "tags": None, "yes": False})
 
 
+    def test_numbers_too_long_for_a_browser_become_text(self):
+        import pandas as pd
+
+        self.assertEqual(db.records(pd.DataFrame({"id": [1234567890123456789, 5]})), [{"id": "1234567890123456789"}, {"id": 5}])
+
+
 class TestSqlite(unittest.TestCase):
     def setUp(self):
         self.folder = tempfile.TemporaryDirectory()
@@ -121,6 +127,19 @@ class TestSqlite(unittest.TestCase):
             db.run_query(self.engine, endless, seconds=1)
         self.assertEqual(caught.exception.kind, "timeout")
         self.assertLess(time.time() - started, 4)
+
+    def test_many_visitors_at_once_do_not_disturb_each_other(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        numbers = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 30000) SELECT i FROM n"
+        with ThreadPoolExecutor(20) as visitors:
+            counts = list(visitors.map(lambda _: len(db.run_query(self.engine, numbers, most=30000).rows), range(60)))
+        self.assertEqual(counts, [30000] * 60)
+
+    def test_a_connection_that_breaks_reports_its_own_error(self):
+        with self.assertRaises(db.QueryFailed), patch.object(db.pd.DataFrame, "from_records"):
+            with patch.object(db, "_limit_time", side_effect=lambda connection, *_: connection.connection.driver_connection.close()):
+                db.run_query(self.engine, "SELECT 1")
 
     def test_a_database_that_is_gone_is_not_a_wrong_query(self):
         os.remove(self.path)

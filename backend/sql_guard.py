@@ -20,7 +20,7 @@ _CHANGES = tuple(
     getattr(exp, name)
     for name in (
         "Insert", "Update", "Delete", "Merge", "Create", "Drop", "Alter", "TruncateTable", "Grant", "Revoke",
-        "Copy", "Command", "Set", "Pragma", "Attach", "Detach", "Use", "Kill", "Into", "Lock",
+        "Copy", "Command", "Set", "SessionParameter", "Parameter", "Pragma", "Attach", "Detach", "Use", "Kill", "Into", "Lock",
     )
     if hasattr(exp, name)
 )
@@ -28,8 +28,8 @@ _CHANGES = tuple(
 # Functions that wait, lock, count up, or reach files, settings and other servers.
 _UNSAFE_FUNCTIONS = re.compile(
     r"""^(
-        pg_(?!typeof$).* | lo_.* | dblink.* | nextval | setval | set_config | current_setting | .*_to_xml.*
-        | sleep | benchmark | load_file | get_lock | release_.*lock.* | is_.*_lock | master_pos_wait | sys_.*
+        pg_(?!typeof$).* | lo_.* | dblink.* | nextval | setval | currval | lastval | txid_.* | inet_.* | set_config | current_setting | .*_to_xml.*
+        | sleep | benchmark | load_file | last_insert_id | get_lock | release_.*lock.* | is_.*_lock | master_pos_wait | sys_.*
         | load_extension | readfile | writefile | edit | fts3_tokenizer
         | openrowset | opendatasource | openquery | xp_.* | sp_.*
     )$""",
@@ -53,8 +53,13 @@ def sqlglot_dialect(name: Optional[str]) -> Optional[str]:
 
 def _function_name(node: exp.Expression) -> Optional[str]:
     if isinstance(node, exp.Anonymous):
-        return str(node.this)
+        return node.name  # without quotation marks: "pg_sleep"(9) is pg_sleep(9)
     return node.sql_name() if isinstance(node, exp.Func) and type(node) is not exp.Func else None
+
+
+def _has_running_comment(sql: str, dialect: Optional[str]) -> bool:
+    """MySQL and MariaDB run what stands inside /*! … */ and /*M! … */. Everywhere else it is a comment."""
+    return any(re.match(r"\s*M?!", comment) for token in sqlglot.tokenize(sql, read=dialect) for comment in token.comments)
 
 
 def check_sql(sql: str, dialect: Optional[str], known_tables: Optional[set[str]]) -> CheckedSql:
@@ -62,7 +67,9 @@ def check_sql(sql: str, dialect: Optional[str], known_tables: Optional[set[str]]
     if not sql or not sql.strip():
         return CheckedSql("syntax", "There is no SQL.")
     try:
-        statements = [s for s in sqlglot.parse(sql, read=sqlglot_dialect(dialect)) if s is not None]
+        statements = [s for s in sqlglot.parse(sql, read=sqlglot_dialect(dialect)) if s is not None and not isinstance(s, exp.Semicolon)]
+        if _has_running_comment(sql, sqlglot_dialect(dialect)):
+            return CheckedSql("security", "Comments that a database would run are not allowed.")
     except sqlglot.errors.SqlglotError as error:
         return CheckedSql("syntax", f"The SQL cannot be read: {str(error).splitlines()[0]}")
 

@@ -162,6 +162,21 @@ class TestDatabases(ApiTest):
         self.assertEqual(visitor.get("/api/preview", params={"source": "Demo Sales Warehouse", "table": "x; DROP TABLE sales"}).status_code, 404)
 
 
+class TestManyVisitors(ApiTest):
+    def test_visitors_at_the_same_time_never_get_mixed_up(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        self.ai = ScriptedAi(sql="PLAN:\n- x\nDATABASE: Office\n---SQL---\nSELECT name FROM staff", layout={})
+
+        def visit(number):
+            visitor = self.local()
+            self.assertEqual(self.add(visitor, script=f"CREATE TABLE staff(name TEXT); INSERT INTO staff VALUES ('person {number}');").status_code, 200)
+            return [self.events(visitor, "Who works here?")[-1]["data"]["query_results"] for _ in range(3)]
+
+        with ThreadPoolExecutor(10) as pool:
+            self.assertEqual(list(pool.map(visit, range(10))), [[[{"name": f"person {n}"}]] * 3 for n in range(10)])
+
+
 class TestSettings(ApiTest):
     settings = {"DATABASE_URL": "postgresql://nobody:Secret99@127.0.0.1:9/none"}
 

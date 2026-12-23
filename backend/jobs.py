@@ -17,8 +17,8 @@ from .agent_graph import Abandoned
 log = logging.getLogger(__name__)
 
 SECONDS_ALONE = 20.0  # how long a job goes on when nobody listens
-SECONDS_KEPT = 600.0  # how long a finished answer can be fetched again
-MOST_KEPT = 300
+SECONDS_KEPT = 300.0  # how long a finished answer can be fetched again
+MOST_KEPT = 100
 
 Work = Callable[[Callable[[dict], None], Callable[[], bool]], dict]
 

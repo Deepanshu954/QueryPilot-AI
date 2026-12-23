@@ -183,6 +183,20 @@ class TestExtras(GraphTest):
         self.assertLess(time.time() - started, 2)
         self.assertEqual((len(reply["query_results"]), reply["dashboard"]), (4, None))
 
+    def test_a_calculation_that_fails_costs_only_itself(self):
+        for name in ("findings", "forecast", "finished_periods"):
+            with patch.object(graph, name, side_effect=ZeroDivisionError("x")):
+                reply = self.ask("Forecast revenue", sql="SELECT strftime('%Y-%m', date) AS month, SUM(revenue) AS revenue FROM sales GROUP BY month")
+            self.assertEqual((len(reply["query_results"]), reply["dashboard"] is None), (30, True), name)
+            self.assertTrue(reply["answer"], name)
+
+    def test_the_page_is_told_when_there_is_no_real_answer(self):
+        self.assertIsNone(self.ask()["problem"])
+        self.assertEqual(self.ask(sql="DELETE FROM sales")["problem"], "security")
+        self.assertEqual(self.ask(sql="SELECT profit FROM sales")["problem"], "sql")
+        self.assertEqual(self.ask(intent=AiProblem("The AI is busy."))["problem"], "ai")
+        self.assertEqual(self.ask(sql=AiProblem("The AI is busy."))["problem"], "ai")
+
     def test_a_missing_summary_is_replaced(self):
         reply = self.ask(answer=AiProblem("busy"))
         self.assertEqual(len(reply["query_results"]), 4)

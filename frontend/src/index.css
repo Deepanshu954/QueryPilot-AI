@@ -381,6 +381,9 @@ body {
    ============================================ */
 
 .executive-summary { margin-bottom: 24px; padding: 20px 24px; border-left: 4px solid var(--accent-primary); border-radius: 8px; background: linear-gradient(135deg, rgba(59, 130, 246, 0.1), rgba(139, 92, 246, 0.1)); }
+.executive-summary.without { border-color: var(--warning); background: rgba(245, 158, 11, 0.08); }
+.executive-summary.without .summary-title { color: var(--warning); }
+.executive-summary .link-button { margin-top: 8px; }
 .summary-title { margin-bottom: 6px; font-size: 0.8rem; font-weight: 700; letter-spacing: 1px; text-transform: uppercase; color: var(--accent-text); }
 .summary-text { font-size: 1.1rem; font-weight: 500; white-space: pre-line; }
 

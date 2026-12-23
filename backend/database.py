@@ -1,11 +1,13 @@
 """Opens databases read-only and runs queries on them, with a limit on rows and on time."""
 
+import contextlib
 import os
 import re
 import sqlite3
+import threading
 import time
 from dataclasses import dataclass
-from typing import Any, Optional
+from typing import Any, Iterator, Optional
 from urllib.parse import unquote
 
 import pandas as pd
@@ -13,6 +15,7 @@ from dotenv import load_dotenv
 from sqlalchemy import create_engine, event, text
 from sqlalchemy.engine import URL, Engine, make_url
 from sqlalchemy.exc import DBAPIError, NoSuchModuleError, SQLAlchemyError
+from sqlalchemy.pool import QueuePool
 
 load_dotenv()
 
@@ -97,7 +100,9 @@ def _sqlite_engine(url: URL) -> Engine:
     if not path or not os.path.isfile(path):
         raise DatabaseProblem(f"There is no SQLite file called “{path or ''}”.")
     # mode=ro: SQLite never creates the file and never writes to it.
-    return create_engine("sqlite://", creator=lambda: sqlite3.connect(f"file:{os.path.abspath(path)}?mode=ro", uri=True, check_same_thread=False))
+    # QueuePool: for an address without a file name, SQLAlchemy would choose a pool for databases in memory,
+    # which closes the connections of other threads when there are more than five.
+    return create_engine("sqlite://", creator=lambda: sqlite3.connect(f"file:{os.path.abspath(path)}?mode=ro", uri=True, check_same_thread=False), poolclass=QueuePool, pool_size=5, max_overflow=15)
 
 
 def open_engine(address: str | URL) -> Engine:
@@ -105,7 +110,7 @@ def open_engine(address: str | URL) -> Engine:
     url = address if isinstance(address, URL) else parse_address(address)
     kind = url.get_backend_name()
     try:
-        engine = _sqlite_engine(url) if kind == "sqlite" else create_engine(url, pool_pre_ping=True, pool_size=3, max_overflow=2, pool_recycle=1800, connect_args={"connect_timeout": 8} if kind in ("postgresql", "mysql") else {})
+        engine = _sqlite_engine(url) if kind == "sqlite" else create_engine(url, pool_pre_ping=True, pool_size=3, max_overflow=7, pool_recycle=1800, connect_args={"connect_timeout": 8} if kind in ("postgresql", "mysql") else {})
     except (ModuleNotFoundError, NoSuchModuleError) as error:
         raise DatabaseProblem(f"The driver for this kind of database is not installed. Run: pip install {_PACKAGES.get(kind, kind)}") from error
 
@@ -160,6 +165,23 @@ def _distinct(names: list[str]) -> list[str]:
     return out
 
 
+_sqlite_reader = threading.Lock()
+
+
+@contextlib.contextmanager
+def _one_reader(connection: Any, kind: str, seconds: float) -> Iterator[None]:
+    """SQLite hands Python's global lock over after every row. Eight threads that do this together need
+    twenty times as long as one after the other. The time limit starts again when it is a query's turn."""
+    mine = kind == "sqlite" and _sqlite_reader.acquire(timeout=seconds)
+    if mine:
+        _limit_time(connection, kind, seconds)
+    try:
+        yield
+    finally:
+        if mine:
+            _sqlite_reader.release()
+
+
 _TIMEOUTS = ("interrupted", "statement timeout", "maximum statement execution time", "max_statement_time")
 
 
@@ -171,12 +193,14 @@ def run_query(engine: Engine, sql: str, most: int = MAX_ROWS, seconds: float = M
     except (SQLAlchemyError, sqlite3.Error) as error:
         raise QueryFailed("connection", _first_line(error)) from error
     with connection:
+        driver = connection.connection.driver_connection
         try:
             _limit_time(connection, kind, seconds)
             # no_parameters: a colon or a percent sign in the SQL is just text. stream_results: rows are
             # fetched as they are read, so a table with a million rows does not fill the memory.
             result = connection.execution_options(stream_results=True, no_parameters=True).exec_driver_sql(sql)
-            rows = result.fetchmany(most + 1)
+            with _one_reader(connection, kind, seconds):
+                rows = result.fetchmany(most + 1)
             columns = _distinct(list(result.keys()))
             result.close()
         except (SQLAlchemyError, sqlite3.Error) as error:
@@ -187,7 +211,8 @@ def run_query(engine: Engine, sql: str, most: int = MAX_ROWS, seconds: float = M
             raise QueryFailed("connection" if lost else "sql", message) from error
         finally:
             if kind == "sqlite":
-                connection.connection.driver_connection.set_progress_handler(None, 0)
+                with contextlib.suppress(sqlite3.Error):  # it may be broken, and then its own error counts
+                    driver.set_progress_handler(None, 0)
     frame = pd.DataFrame.from_records([tuple(r) for r in rows[:most]], columns=columns, coerce_float=True)
     return QueryResult(frame, cut=len(rows) > most)
 
@@ -203,6 +228,8 @@ def _for_the_page(value: Any) -> Any:
         value = value.item()
     if isinstance(value, float) and value in (float("inf"), float("-inf")):
         return None
+    if isinstance(value, int) and abs(value) > 2**53:  # a browser would change the last digits
+        return str(value)
     if isinstance(value, (bytes, memoryview)):
         return f"{len(bytes(value)):,} bytes"
     if isinstance(value, (bool, int, float, str)):

@@ -72,7 +72,7 @@ class ScriptedAi:
     """Stands in for ai.ask: recognises which of the four prompts it got and gives the reply written for it."""
 
     def __init__(self, sql="SELECT region, SUM(revenue) AS revenue FROM sales GROUP BY region ORDER BY revenue DESC", intent=None, layout=None, answer="A summary.", slow_layout=0.0):
-        self.sql = [sql] if isinstance(sql, str) else list(sql)
+        self.sql = [sql] if isinstance(sql, (str, Exception)) else list(sql)
         self.intent = intent or {"intent": "data_query"}
         self.layout = layout if layout is not None else {"title": "Revenue", "charts": [{"id": "c1", "type": "bar", "title": "Revenue by region", "data_source_col_x": "region", "data_source_col_y": "revenue"}]}
         self.answer, self.slow_layout = answer, slow_layout

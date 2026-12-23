@@ -51,6 +51,7 @@ class ChatResponse(BaseModel):
     """The whole answer to one question, as the page gets it."""
 
     answer: str
+    problem: Optional[str] = None  # why there is no real answer: "ai", "security", "sql", "timeout" or "connection"
     question: str  # as it was understood: the page sends it along with a follow-up
     generated_sql: Optional[str] = None
     sql_ran: bool = False

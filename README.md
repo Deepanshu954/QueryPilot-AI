@@ -12,7 +12,7 @@ Ask a database questions in plain words. An AI writes the SQL, the program check
 - **Two locks on your data.** `sqlglot` takes every statement apart: only a single reading statement on known tables passes, and functions that wait, count up or reach files are refused. In addition, every connection is opened read-only, with 15 seconds per query and at most 1,000 rows on the page.
 - **Mistakes are corrected.** An error from the database goes back to the AI, up to three tries in all.
 - **Numbers that are calculated, not guessed.** Outliers, level shifts and trends come from plain statistics. Forecasts cover about the next 30 days with Prophet, exponential smoothing or a straight line, and a range that should hold in 80% of the cases. XGBoost and SHAP show which columns go together with a number, if there are at least 30 rows and the model really explains something.
-- **Several databases at once.** Each visitor has their own list. The AI names the database it wants, and one query uses one database. Snowflake, BigQuery and SQL Server need an extra driver and have not been tested.
+- **Several databases at once.** Each visitor has their own list. The AI names the database it wants, and one query uses one database. Snowflake, BigQuery and SQL Server need an extra driver and have not been tested. There, only the first lock applies, so use an account that may only read.
 - **Live progress.** The page shows every step while it happens. If the connection breaks, it picks up the same question again, and the AI is not paid twice.
 
 ## How it works

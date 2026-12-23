@@ -275,7 +275,8 @@ def drivers(df: pd.DataFrame) -> dict[str, Any]:
         raise NotPossible("There are no other columns that could explain the number.")
 
     target = df[metric].astype(float)
-    model = load("xgboost").XGBRegressor(n_estimators=50, max_depth=3, random_state=0)
+    # One thread: these tables are small, and waiting threads would slow down everything else on the computer.
+    model = load("xgboost").XGBRegressor(n_estimators=50, max_depth=3, random_state=0, n_jobs=1)
     # Judged on rows it has not learned from: 1 is perfect, 0 is no better than the average.
     quality = float(np.mean(load("sklearn.model_selection").cross_val_score(model, features, target, cv=5, scoring="r2")))
     if quality < 0.1:
