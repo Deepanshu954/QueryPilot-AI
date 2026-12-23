@@ -1,15 +1,20 @@
-import os
-import pandas as pd
-import numpy as np
+"""Fills the database from the settings with sample data: python -m backend.seed_data
+
+Tables that are already there are never touched, unless you ask for it with --replace.
+"""
+
+import argparse
+import sys
 from datetime import datetime
-from sqlalchemy import Date, String, text
-from .database import engine
 
-def seed_database():
-    if not engine:
-        print("Database engine not initialized. Please check credentials.")
-        return
+import numpy as np
+import pandas as pd
+from sqlalchemy import Date, String, create_engine, inspect, text
 
+from .database import DatabaseProblem, configured_address
+
+
+def _sample_data() -> tuple[pd.DataFrame, pd.DataFrame]:
     print("Generating synthetic products...")
     products = [
         {"product_id": 1, "name": "Enterprise Analytics Suite", "price": 5000.0, "category": "Software"},
@@ -19,7 +24,7 @@ def seed_database():
     ]
     df_products = pd.DataFrame(products)
 
-    print("Generating synthetic sales data (2 years)...")
+    print("Generating synthetic sales data (January 2024 to June 2026)...")
     np.random.seed(42)
     start_date = datetime(2024, 1, 1)
     end_date = datetime(2026, 6, 1)
@@ -64,50 +69,40 @@ def seed_database():
             transaction_id += 1
 
     df_sales = pd.DataFrame(sales_data)
-    dialect_name = engine.dialect.name
     print(f"Generated {len(df_sales)} sales records.")
-    print(f"Writing to {dialect_name} database...")
+    return df_products, df_sales
 
+
+def seed_database(replace: bool = False) -> None:
     try:
-        with engine.connect() as conn:
-            if dialect_name == "mysql":
-                conn.execute(text("SET FOREIGN_KEY_CHECKS = 0"))
-                conn.execute(text("DROP TABLE IF EXISTS sales"))
-                conn.execute(text("DROP TABLE IF EXISTS products"))
-                conn.execute(text("SET FOREIGN_KEY_CHECKS = 1"))
-            elif dialect_name == "postgresql":
-                conn.execute(text("DROP TABLE IF EXISTS sales CASCADE"))
-                conn.execute(text("DROP TABLE IF EXISTS products CASCADE"))
-            else:
-                conn.execute(text("DROP TABLE IF EXISTS sales"))
-                conn.execute(text("DROP TABLE IF EXISTS products"))
-            conn.commit()
+        address = configured_address()
+    except DatabaseProblem as problem:
+        sys.exit(str(problem))
+    if address is None:
+        sys.exit("There is no database in the settings. Set DATABASE_URL, or DB_HOST, DB_USER, DB_PASS and DB_NAME, in the file .env.")
 
-        df_products.to_sql(
-            "products",
-            engine,
-            index=False,
-            if_exists="replace",
-            dtype={"name": String(255), "category": String(100)},
-        )
-        df_sales.to_sql(
-            "sales",
-            engine,
-            index=False,
-            if_exists="replace",
-            chunksize=5000,
-            dtype={"date": Date(), "region": String(100), "category": String(100)},
-        )
+    # The only place in this project that writes to a database.
+    engine = create_engine(address)
+    kind = engine.dialect.name
+    try:
+        there = {"sales", "products"} & {name.lower() for name in inspect(engine).get_table_names()}
+        if there and not replace:
+            sys.exit(f"This database already has: {', '.join(sorted(there))}. Nothing was changed. To delete these tables and write the sample data, add --replace.")
 
-        if dialect_name in ("mysql", "postgresql"):
-            with engine.connect() as conn:
-                conn.execute(text("ALTER TABLE products ADD PRIMARY KEY (product_id)"))
-                conn.execute(text("ALTER TABLE sales ADD PRIMARY KEY (id)"))
-                conn.commit()
+        products, sales = _sample_data()
+        print(f"Writing to the {kind} database...")
+        products.to_sql("products", engine, index=False, if_exists="replace", dtype={"name": String(255), "category": String(100)})
+        sales.to_sql("sales", engine, index=False, if_exists="replace", chunksize=5000, dtype={"date": Date(), "region": String(100), "category": String(100)})
+        if kind in ("mysql", "postgresql"):
+            with engine.begin() as connection:
+                connection.execute(text("ALTER TABLE products ADD PRIMARY KEY (product_id)"))
+                connection.execute(text("ALTER TABLE sales ADD PRIMARY KEY (id)"))
+        print("Done.")
+    finally:
+        engine.dispose()
 
-        print(f"Successfully seeded {dialect_name} database!")
-    except Exception as e:
-        print(f"Error writing to database: {e}")
 
 if __name__ == "__main__":
-    seed_database()
+    parser = argparse.ArgumentParser(description="Fills the database from the settings with sample data.")
+    parser.add_argument("--replace", action="store_true", help="delete existing tables called sales and products first")
+    seed_database(parser.parse_args().replace)

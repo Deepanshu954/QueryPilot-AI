@@ -61,6 +61,29 @@ class ServerChecks:
         with self.assertRaisesRegex(db.DatabaseProblem, "does not answer"):
             db.open_engine(self.engine.url.set(port=9))
 
+    def test_a_whole_question(self):
+        from unittest.mock import patch
+
+        from backend import agent_graph as graph
+        from backend.data_sources import connect_source
+        from backend.tests.helpers import ScriptedAi
+
+        with self.admin.begin() as connection:
+            connection.execute(text("DROP TABLE IF EXISTS orders"))
+            connection.execute(text("CREATE TABLE orders(id INT PRIMARY KEY, sold DATE, area VARCHAR(20), revenue DECIMAL(10,2))"))
+            for i in range(1500):
+                connection.execute(text("INSERT INTO orders VALUES (:i, :d, :a, :r)"), {"i": i, "d": f"2025-{i % 12 + 1:02}-{i % 28 + 1:02}", "a": "North" if i % 2 else "South", "r": 100 + i % 2 * 50})
+        source = connect_source("Shop", "", self.address)
+        ai = ScriptedAi(sql="SELECT * FROM orders ORDER BY sold", layout={"charts": [{"type": "line", "data_source_col_x": "sold", "data_source_col_y": "revenue"}]})
+        with patch.object(graph.ai, "ask", ai):
+            reply = graph.answer("Forecast revenue", [source])
+        self.assertEqual((len(reply["query_results"]), reply["cut"], reply["query_results"][0]["sold"]), (1000, True, "2025-01-01"))
+        self.assertIsInstance(reply["query_results"][0]["revenue"], float)
+        self.assertEqual(reply["dashboard"]["charts"][0]["type"], "line")
+        self.assertTrue(reply["forecast"]["drivers"][0].endswith("2025-12-28"))
+        self.assertTrue(reply["has_explainability_potential"])
+        source.close()
+
     def test_a_wrong_password_is_not_shown(self):
         with self.assertRaises(db.DatabaseProblem) as caught:
             db.open_engine(self.engine.url.set(username="nobody", password="Secret99", port=9))

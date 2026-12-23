@@ -28,6 +28,21 @@ class TestSources(unittest.TestCase):
         self.assertEqual(demo.name, "Demo Sales Warehouse")
         self.assertEqual(run_query(demo.engine, "SELECT COUNT(*) AS n, SUM(revenue) AS r FROM sales").rows.to_dict("records"), [{"n": 1244, "r": 32632140.0}])
 
+    def test_many_first_visitors_at_once_all_get_a_complete_shop(self):
+        import tempfile
+        from concurrent.futures import ThreadPoolExecutor
+
+        def count(_):
+            demo = ds.demo_source()
+            try:
+                return int(run_query(demo.engine, "SELECT COUNT(*) AS n FROM sales").rows["n"][0])
+            finally:
+                demo.close()
+
+        for _ in range(3):
+            with tempfile.TemporaryDirectory() as folder, patch("tempfile.gettempdir", return_value=folder), ThreadPoolExecutor(12) as pool:
+                self.assertEqual(list(pool.map(count, range(24))), [1244] * 24)
+
     def test_settings_that_do_not_work_lead_to_the_demo_and_a_message(self):
         with patch.dict(os.environ, {"DATABASE_URL": "postgresql://nobody:x@127.0.0.1:9/none"}):
             source, problem = ds.first_source()
@@ -38,6 +53,39 @@ class TestSources(unittest.TestCase):
         with patch.dict(os.environ, {"DATABASE_URL": sqlite_address(OFFICE)}):
             source, problem = ds.first_source()
         self.assertEqual((source.name, list(source.tables), problem), ("Primary SQLite", ["staff"], None))
+
+
+class TestOpenDatabases(unittest.TestCase):
+    def setUp(self):
+        self.open = ds.OpenDatabases()
+        self.addCleanup(self.open.close)
+
+    def test_a_database_is_opened_once(self):
+        address = sqlite_address(OFFICE)
+        self.assertIs(self.open.open("Office", "SQLite", address), self.open.open("Office", "SQLite", address))
+
+    def test_a_new_table_is_noticed(self):
+        import sqlite3
+
+        address = sqlite_address(OFFICE)
+        source = self.open.open("Office", "SQLite", address)
+        with sqlite3.connect(address.removeprefix("sqlite:///")) as file:
+            file.execute("CREATE TABLE rooms(id INTEGER)")
+        file.close()
+        self.assertNotIn("rooms", self.open.open("Office", "SQLite", address).tables)
+        with patch.object(ds.OpenDatabases, "LOOK_AGAIN", -1):
+            self.open._place(("Office", "SQLite", address)).until = 0
+            self.assertIn("rooms", self.open.open("Office", "SQLite", address).tables)
+        self.assertIs(self.open.open("Office", "SQLite", address), source)
+
+    def test_only_so_many_stay_open(self):
+        with patch.object(ds.OpenDatabases, "MOST", 3):
+            first = self.open.open("0", "SQLite", sqlite_address(OFFICE))
+            with patch.object(first, "close") as close:
+                for i in range(1, 5):
+                    self.open.open(str(i), "SQLite", sqlite_address(OFFICE))
+            close.assert_called_once()
+        self.assertLessEqual(len(self.open._places), 3)
 
 
 class TestChoosingADatabase(unittest.TestCase):

@@ -66,3 +66,33 @@ class FakeGemini:
     def close(self):
         self.server.shutdown()
         self.server.server_close()
+
+
+class ScriptedAi:
+    """Stands in for ai.ask: recognises which of the four prompts it got and gives the reply written for it."""
+
+    def __init__(self, sql="SELECT region, SUM(revenue) AS revenue FROM sales GROUP BY region ORDER BY revenue DESC", intent=None, layout=None, answer="A summary.", slow_layout=0.0):
+        self.sql = [sql] if isinstance(sql, str) else list(sql)
+        self.intent = intent or {"intent": "data_query"}
+        self.layout = layout if layout is not None else {"title": "Revenue", "charts": [{"id": "c1", "type": "bar", "title": "Revenue by region", "data_source_col_x": "region", "data_source_col_y": "revenue"}]}
+        self.answer, self.slow_layout = answer, slow_layout
+        self.prompts: dict[str, list[str]] = {"intent": [], "sql": [], "layout": [], "answer": []}
+
+    @property
+    def calls(self):
+        return {kind: len(prompts) for kind, prompts in self.prompts.items() if prompts}
+
+    def __call__(self, prompt):
+        import json
+        import time
+
+        kind = "intent" if "Sort the message" in prompt else "sql" if "---SQL---" in prompt else "layout" if "Choose up to 4 charts" in prompt else "answer"
+        self.prompts[kind].append(prompt)
+        if kind == "layout":
+            time.sleep(self.slow_layout)
+        reply = {"intent": self.intent, "sql": self.sql[min(len(self.prompts["sql"]), len(self.sql)) - 1], "layout": self.layout, "answer": self.answer}[kind]
+        if isinstance(reply, Exception):
+            raise reply
+        if kind == "sql" and "---SQL---" not in reply:
+            reply = f"PLAN:\n- read\n---SQL---\n{reply}"
+        return reply if isinstance(reply, str) else json.dumps(reply)

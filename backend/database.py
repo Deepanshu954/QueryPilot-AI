@@ -190,3 +190,32 @@ def run_query(engine: Engine, sql: str, most: int = MAX_ROWS, seconds: float = M
                 connection.connection.driver_connection.set_progress_handler(None, 0)
     frame = pd.DataFrame.from_records([tuple(r) for r in rows[:most]], columns=columns, coerce_float=True)
     return QueryResult(frame, cut=len(rows) > most)
+
+
+def _for_the_page(value: Any) -> Any:
+    if isinstance(value, (list, tuple)):
+        return [_for_the_page(v) for v in value]
+    if isinstance(value, dict):
+        return {str(k): _for_the_page(v) for k, v in value.items()}
+    if value is None or pd.isna(value):
+        return None
+    if hasattr(value, "item"):  # a numpy number
+        value = value.item()
+    if isinstance(value, float) and value in (float("inf"), float("-inf")):
+        return None
+    if isinstance(value, (bytes, memoryview)):
+        return f"{len(bytes(value)):,} bytes"
+    if isinstance(value, (bool, int, float, str)):
+        return value
+    return value.isoformat() if hasattr(value, "isoformat") else str(value)
+
+
+def records(rows: pd.DataFrame) -> list[dict[str, Any]]:
+    """The rows as a list that can be sent to the page. Dates without a time stay dates."""
+    columns = {}
+    for name in rows.columns:
+        column = rows[name]
+        if pd.api.types.is_datetime64_any_dtype(column) and (column.dropna() == column.dropna().dt.normalize()).all():
+            column = column.dt.strftime("%Y-%m-%d")
+        columns[name] = [_for_the_page(value) for value in column]
+    return [dict(zip(columns, values)) for values in zip(*columns.values())]

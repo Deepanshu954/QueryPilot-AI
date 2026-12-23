@@ -1,9 +1,17 @@
 """The connected databases: opening them, reading their structure, and choosing one for a query."""
 
+import contextlib
+import datetime as dt
 import os
+import random
 import re
+import sqlite3
+import tempfile
+import time
 import uuid
+from collections import OrderedDict
 from dataclasses import dataclass, field
+from threading import Lock
 from typing import Iterable, Optional
 
 from sqlalchemy import inspect
@@ -135,25 +143,11 @@ _DEMO_ABOUT = {
 
 def _ensure_demo_sqlite_db() -> str:
     """Creates a fast deterministic demo SQLite warehouse for serverless / zero-config runs."""
-    import datetime as dt
-    import random
-    import sqlite3
-    import tempfile
-
     db_path = os.path.join(tempfile.gettempdir(), "querypilot_demo.db")
-    if os.path.exists(db_path) and os.path.getsize(db_path) > 0:
-        try:
-            with sqlite3.connect(db_path) as conn:
-                tables = {
-                    r[0]
-                    for r in conn.execute(
-                        "SELECT name FROM sqlite_master WHERE type='table'"
-                    ).fetchall()
-                }
-                if {"products", "sales"}.issubset(tables):
-                    return db_path
-        except Exception:
-            pass
+    if os.path.exists(db_path):
+        with contextlib.closing(sqlite3.connect(db_path)) as conn, contextlib.suppress(sqlite3.Error):
+            if conn.execute("SELECT COUNT(*) FROM sales, (SELECT COUNT(*) FROM products)").fetchone()[0] > 0:
+                return db_path
 
     products = [
         (1, "Enterprise Analytics Suite", 5000.0, "Software"),
@@ -188,18 +182,15 @@ def _ensure_demo_sqlite_db() -> str:
             tx_id += 1
         current += dt.timedelta(days=3)
 
-    with sqlite3.connect(db_path) as conn:
-        conn.execute("DROP TABLE IF EXISTS sales")
-        conn.execute("DROP TABLE IF EXISTS products")
-        conn.execute(
-            "CREATE TABLE products (product_id INTEGER PRIMARY KEY, name TEXT, price REAL, category TEXT)"
-        )
-        conn.execute(
-            "CREATE TABLE sales (id INTEGER PRIMARY KEY, date TEXT, product_id INTEGER, region TEXT, quantity INTEGER, revenue REAL, category TEXT)"
-        )
+    # Written under another name first, so that nobody ever opens a half-filled file.
+    handle, unfinished = tempfile.mkstemp(suffix=".db", dir=tempfile.gettempdir())
+    os.close(handle)
+    with contextlib.closing(sqlite3.connect(unfinished)) as conn, conn:
+        conn.execute("CREATE TABLE products (product_id INTEGER PRIMARY KEY, name TEXT, price REAL, category TEXT)")
+        conn.execute("CREATE TABLE sales (id INTEGER PRIMARY KEY, date TEXT, product_id INTEGER, region TEXT, quantity INTEGER, revenue REAL, category TEXT)")
         conn.executemany("INSERT INTO products VALUES (?, ?, ?, ?)", products)
         conn.executemany("INSERT INTO sales VALUES (?, ?, ?, ?, ?, ?, ?)", sales_rows)
-        conn.commit()
+    os.replace(unfinished, db_path)
     return db_path
 
 
@@ -224,3 +215,110 @@ def first_source() -> tuple[DataSource, Optional[str]]:
         return connect_source(f"Primary {kind}", kind, address.render_as_string(hide_password=False)), None
     except DatabaseProblem as problem:
         return demo_source(), f"The database from the settings is not connected. {problem}"
+
+
+# ============================================================
+# Open connections, shared by all requests
+# ============================================================
+
+
+class _Place:
+    """Room for one open database. Its lock lets others go on while this one is slow to answer."""
+
+    def __init__(self) -> None:
+        self.lock = Lock()
+        self.source: Optional[DataSource] = None
+        self.notice: Optional[str] = None
+        self.until = 0.0  # when to look again
+
+
+class OpenDatabases:
+    """Keeps databases open between requests, and opens them again after a restart."""
+
+    MOST = 50
+    LOOK_AGAIN = 300.0  # seconds after which tables are read again: somebody may have added one
+    TRY_AGAIN = 30.0  # seconds after which a database that did not answer is tried again
+
+    def __init__(self) -> None:
+        self._places: OrderedDict[tuple, _Place] = OrderedDict()
+        self._lock = Lock()
+
+    def _place(self, key: tuple) -> _Place:
+        with self._lock:
+            place = self._places.setdefault(key, _Place())
+            self._places.move_to_end(key)
+            gone = [self._places.pop(k) for k in list(self._places)[: max(0, len(self._places) - self.MOST)]]
+        for old in gone:
+            self._close(old)
+        return place
+
+    @staticmethod
+    def _close(place: _Place) -> None:
+        from .vector_store import forget  # it imports this module
+
+        if place.source:
+            forget(place.source)
+            place.source.close()
+
+    def connect(self, name: str, kind: str, address: str) -> DataSource:
+        """Opens a database now. Raises DatabaseProblem."""
+        source = connect_source(name, kind, address)
+        place = self._place((name, kind or source.kind, address))
+        with place.lock:
+            self._close(place)
+            place.source, place.until = source, time.monotonic() + self.LOOK_AGAIN
+        return source
+
+    def open(self, name: str, kind: str, address: str) -> DataSource:
+        """An open database, or one with a `problem` when it does not answer."""
+        place = self._place((name, kind, address))
+        with place.lock:
+            if place.source and time.monotonic() < place.until:
+                return place.source
+            if place.source and place.source.engine:
+                self._read_again(place)
+                return place.source
+            try:
+                place.source, place.until = connect_source(name, kind, address), time.monotonic() + self.LOOK_AGAIN
+            except DatabaseProblem as problem:
+                place.source, place.until = DataSource(name, kind, None, {}, address, problem=str(problem)), time.monotonic() + self.TRY_AGAIN
+            return place.source
+
+    def _read_again(self, place: _Place) -> None:
+        from .vector_store import forget
+
+        source = place.source
+        place.until = time.monotonic() + self.LOOK_AGAIN
+        try:
+            tables = _read_tables(source.engine)
+        except SQLAlchemyError as error:
+            source.problem = f"The database does not answer: {hide_passwords(str(error)).splitlines()[0]}"
+            place.until = time.monotonic() + self.TRY_AGAIN
+            return
+        source.problem = None
+        if {n: [c.name for c in t.columns] for n, t in tables.items()} != {n: [c.name for c in t.columns] for n, t in source.tables.items()}:
+            source.tables = tables
+            forget(source)
+
+    def first(self) -> tuple[list[DataSource], Optional[str]]:
+        """The database everybody starts with, and a notice when the one from the settings does not answer."""
+        place = self._place(("first", os.environ.get("DATABASE_URL"), os.environ.get("DB_HOST"), os.environ.get("DB_NAME")))
+        with place.lock:
+            if place.source is None or (place.notice and time.monotonic() > place.until):
+                self._close(place)
+                place.source, place.notice = first_source()
+                place.until = time.monotonic() + self.TRY_AGAIN
+            return [place.source], place.notice
+
+    def demo(self) -> DataSource:
+        place = self._place(("demo",))
+        with place.lock:
+            if place.source is None:
+                place.source = demo_source()
+            return place.source
+
+    def close(self) -> None:
+        with self._lock:
+            places, self._places = list(self._places.values()), OrderedDict()
+        for place in places:
+            self._close(place)

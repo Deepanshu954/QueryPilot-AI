@@ -46,6 +46,26 @@ class TestAddresses(unittest.TestCase):
             self.assertIn("***", hidden)
 
 
+class TestRowsForThePage(unittest.TestCase):
+    def test_every_kind_of_value_becomes_something_a_page_can_show(self):
+        import datetime
+        import uuid
+
+        import pandas as pd
+
+        rows = pd.DataFrame({
+            "day": [datetime.date(2026, 1, 31), None],
+            "month": pd.to_datetime(["2026-01-01", "2026-02-01"]),
+            "moment": pd.to_datetime(["2026-01-01 10:30", "2026-02-01 00:00"]),
+            "amount": [1.5, float("nan")],
+            "key": [uuid.UUID(int=1), None],
+            "tags": [["a", "b"], None],
+            "yes": [True, False],
+        })
+        self.assertEqual(db.records(rows)[0], {"day": "2026-01-31", "month": "2026-01-01", "moment": "2026-01-01T10:30:00", "amount": 1.5, "key": "00000000-0000-0000-0000-000000000001", "tags": ["a", "b"], "yes": True})
+        self.assertEqual(db.records(rows)[1], {"day": None, "month": "2026-02-01", "moment": "2026-02-01T00:00:00", "amount": None, "key": None, "tags": None, "yes": False})
+
+
 class TestSqlite(unittest.TestCase):
     def setUp(self):
         self.folder = tempfile.TemporaryDirectory()

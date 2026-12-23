@@ -42,3 +42,6 @@ frontend/playwright-report/
 
 # Vercel CLI link cache
 .vercel
+
+# The key that encrypts the visitors’ cookies
+.session_secret
