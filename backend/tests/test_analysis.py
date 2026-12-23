@@ -84,7 +84,7 @@ class TestForecast(unittest.TestCase):
 
     def test_expected_value_covers_30_days_whatever_a_row_is(self):
         # About 1,000 a day. The rows are days, weeks or months; the next 30 days are the same.
-        cases = {"D": (1000, 30, "next 30 days"), "W": (7000, 4, "next 4 weeks"), "MS": (30000, 1, "next month")}
+        cases = {"D": (1000, 30, "next 30 days"), "W": (7000, 4, "next 4 weeks"), "MS": (30000, 1, "next month (November 2025)")}
         for freq, (value, rows, horizon) in cases.items():
             result = an.forecast(frame(pd.date_range("2025-01-06", periods=9, freq=freq), [value * (1 + i / 1000) for i in range(9)]))
             self.assertEqual(result["horizon"], horizon)

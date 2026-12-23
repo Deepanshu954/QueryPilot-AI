@@ -21,6 +21,7 @@ from .analysis import NotPossible, drivers, forecast
 from .data_sources import DataSource, OpenDatabases
 from .database import MAX_ROWS_FOR_ANALYSIS, DatabaseProblem, QueryFailed, records, run_query
 from .models import MAX_QUESTION, ChatResponse, ForecastResult
+from .periods import finished_periods
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
 logging.getLogger("httpx").setLevel(logging.WARNING)
@@ -235,7 +236,8 @@ async def _calculate(work: Callable, body: Calculation, who: Visitor) -> dict:
             raise HTTPException(403 if problem == "security" else 400, message)
         who.count_question()
         try:
-            return work(run_query(source.engine, body.sql_query, most=MAX_ROWS_FOR_ANALYSIS).rows)
+            rows = run_query(source.engine, body.sql_query, most=MAX_ROWS_FOR_ANALYSIS).rows
+            return work(finished_periods(rows, body.sql_query, source)[0])
         except (QueryFailed, NotPossible) as reason:
             raise HTTPException(400, str(reason)) from reason
         except HTTPException:

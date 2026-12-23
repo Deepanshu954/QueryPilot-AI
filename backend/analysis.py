@@ -213,6 +213,8 @@ def forecast(df: pd.DataFrame) -> dict[str, Any]:
 
     steps, freq, horizon = _horizon(times)
     future = pd.date_range(times.iloc[-1], periods=steps + 1, freq=freq)[1:] if "S" in freq else times.iloc[-1] + pd.to_timedelta(np.arange(1, steps + 1) * int(freq[:-1]), unit="D")
+    if horizon == "next month" and "S" in freq:
+        horizon = f"next month ({future[0]:%B %Y})"
     method, reason = _choose_method(times, values)
     try:
         if method == "prophet":

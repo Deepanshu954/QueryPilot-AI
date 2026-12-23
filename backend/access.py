@@ -13,7 +13,6 @@ import base64
 import hashlib
 import hmac
 import json
-import logging
 import os
 import secrets
 import time
@@ -26,8 +25,6 @@ from typing import Mapping, Optional
 from urllib.parse import urlsplit
 
 from cryptography.fernet import Fernet, InvalidToken
-
-log = logging.getLogger(__name__)
 
 SECRET_FILE = Path(__file__).resolve().parent / ".session_secret"
 _fallback_secret = secrets.token_urlsafe(32)
@@ -67,7 +64,10 @@ class Seal:
 
 
 def seal_from_settings() -> Seal:
-    """Uses SESSION_SECRET. Without it, a secret is made once and kept in a file only the owner can read."""
+    """Uses SESSION_SECRET. Without it, a secret is made once and kept in a file only the owner can read.
+
+    Only a hash of the secret is used as the key, so nothing about it can be read from a cookie.
+    """
     secret = os.environ.get("SESSION_SECRET", "").strip()
     if not secret:
         try:
@@ -77,8 +77,8 @@ def seal_from_settings() -> Seal:
             secret = SECRET_FILE.read_text().strip()
         except FileExistsError:
             secret = SECRET_FILE.read_text().strip()
-        except OSError:  # some hosts have a read-only disk: then the cookies hold until the next restart
-            log.warning("SESSION_SECRET is not set and no file can be written. Visitors lose their databases at a restart.")
+        except OSError:  # Some hosts have a read-only disk. Then the other secrets of the server are the source.
+            secret = "".join(os.environ.get(name, "") for name in ("GEMINI_API_KEY", "GOOGLE_API_KEY", "GROQ_API_KEY"))
     return Seal((secret or _fallback_secret).encode())
 
 

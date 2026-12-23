@@ -190,7 +190,9 @@ class TestExtras(GraphTest):
 
     def test_asking_for_a_forecast_makes_one(self):
         reply = self.ask("Forecast next month's revenue", sql="SELECT strftime('%Y-%m', date) AS month, SUM(revenue) AS revenue FROM sales GROUP BY month")
-        self.assertEqual(reply["forecast"]["horizon"], "next month")
+        self.assertEqual(reply["forecast"]["horizon"], "next month (June 2026)")  # June has only begun
+        self.assertIn("Unfinished", reply["insights"][0]["title"])
+        self.assertEqual(len(reply["query_results"]), 30)  # the table still shows everything
         self.assertLess(reply["forecast"]["expected_number"], 3_000_000)
         self.assertIn(reply["forecast"]["expected_value"], self.ai.prompts["answer"][0])  # the summary knows it
 

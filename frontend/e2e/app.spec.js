@@ -50,7 +50,7 @@ test('answers a question with cards, a table, the query and charts', async ({ pa
 test('forecasts one month and not thirty', async ({ page }) => {
   await page.getByRole('button', { name: /Revenue Forecast/ }).click();
   await page.getByRole('button', { name: 'View charts' }).click();
-  await expect(page.getByText('Expected for the next month')).toBeVisible();
+  await expect(page.getByText('Expected for the next month (June 2026)')).toBeVisible();
   const value = Number((await page.locator('.forecast-facts dd').first().innerText()).replace(/,/g, ''));
   expect(value).toBeGreaterThan(400_000);
   expect(value).toBeLessThan(2_500_000);

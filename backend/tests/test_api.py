@@ -276,7 +276,7 @@ class TestCalculations(ApiTest):
 
     def test_forecast(self):
         reply = self.local().post("/api/forecast", json={"sql_query": self.MONTHS, "query": "forecast", "database": "Demo Sales Warehouse"}).json()
-        self.assertEqual(reply["horizon"], "next month")
+        self.assertEqual(reply["horizon"], "next month (June 2026)")
         self.assertLess(reply["expected_number"], 3_000_000)
 
     def test_drivers_use_all_rows(self):

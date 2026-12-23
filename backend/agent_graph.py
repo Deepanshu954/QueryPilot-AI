@@ -25,6 +25,7 @@ from .columns import describe_columns
 from .data_sources import DataSource, NoSuchTable, pick_source
 from .database import MAX_ROWS_FOR_ANALYSIS, MAX_SECONDS, QueryFailed, records, run_query
 from .models import AgentState, ChatResponse, DashboardConfig
+from .periods import finished_periods
 from .sql_guard import check_sql
 from .vector_store import describe
 
@@ -270,10 +271,11 @@ def post_analysis(state: AgentState) -> dict:
             rows = run_query(state.source.engine, state.sql_query, most=MAX_ROWS_FOR_ANALYSIS).rows
         except QueryFailed as failed:
             log.warning("Calculating with the shown rows only: %s", failed)
+    rows, note = finished_periods(rows, state.sql_query, state.source)
     time, metric = time_column(rows), metric_column(rows)
     others = [c for c in rows.columns if c not in (time, metric)]
     out: dict[str, Any] = {
-        "insights": findings(rows),
+        "insights": [*([{"title": "Unfinished last period", "description": note}] if note else []), *findings(rows)],
         "has_forecast_potential": bool(time and metric and rows[time].nunique() >= 3),
         "has_explainability_potential": bool(metric and others and len(rows) >= MIN_ROWS_FOR_DRIVERS),
     }

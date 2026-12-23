@@ -41,6 +41,17 @@ class TestCookie(unittest.TestCase):
             self.assertEqual(oct((Path(folder) / "secret").stat().st_mode & 0o777), "0o600")
 
 
+    def test_servers_that_cannot_write_agree_on_a_secret(self):
+        # On Vercel, the next request may reach another machine. It has the same settings, but no common disk.
+        with patch.dict(os.environ, {"GEMINI_API_KEY": "a-long-key"}), patch.object(access, "SECRET_FILE", Path("/proc/nowhere/secret")):
+            os.environ.pop("SESSION_SECRET", None)
+            text = access.seal_from_settings().close(access.Session(login="me"))
+            with patch.object(access, "_fallback_secret", "another machine"):
+                self.assertEqual(access.seal_from_settings().open(text).login, "me")
+                with patch.dict(os.environ, {"GEMINI_API_KEY": "a-different-key"}):
+                    self.assertIsNone(access.seal_from_settings().open(text).login)
+
+
 class TestLocal(unittest.TestCase):
     def test_only_a_direct_visit_from_this_computer_is_local(self):
         here = {"host": "localhost:8000"}

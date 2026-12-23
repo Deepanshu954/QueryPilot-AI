@@ -4,6 +4,7 @@ Skipped unless TEST_POSTGRES_URL or TEST_MYSQL_URL is set. Use an account that m
 that this project does not, even then.
 """
 
+import datetime
 import os
 import time
 import unittest
@@ -84,6 +85,22 @@ class ServerChecks:
         self.assertTrue(reply["has_explainability_potential"])
         source.close()
 
+    def test_an_unfinished_month_is_noticed(self):
+        from backend.data_sources import connect_source
+        from backend.periods import finished_periods
+
+        with self.admin.begin() as connection:
+            connection.execute(text("DROP TABLE IF EXISTS orders"))
+            connection.execute(text("CREATE TABLE orders(sold DATE, revenue INT)"))
+            for i in range(100):  # until 2025-04-10
+                connection.execute(text("INSERT INTO orders VALUES (:d, 1)"), {"d": (datetime.date(2025, 1, 1) + datetime.timedelta(days=i)).isoformat()})
+        source = connect_source("Shop", "", self.address)
+        sql = f"SELECT {self.month} AS month, SUM(revenue) AS revenue FROM orders GROUP BY {self.month}"
+        rows, note = finished_periods(db.run_query(source.engine, sql).rows, sql, source)
+        self.assertEqual(len(rows), 3)
+        self.assertIn("2025-04-10", note)
+        source.close()
+
     def test_a_wrong_password_is_not_shown(self):
         with self.assertRaises(db.DatabaseProblem) as caught:
             db.open_engine(self.engine.url.set(username="nobody", password="Secret99", port=9))
@@ -93,6 +110,7 @@ class ServerChecks:
 @unittest.skipUnless(os.environ.get("TEST_POSTGRES_URL"), "TEST_POSTGRES_URL is not set")
 class TestPostgres(ServerChecks, unittest.TestCase):
     address = os.environ.get("TEST_POSTGRES_URL", "")
+    month = "DATE_TRUNC('month', sold)"
     sleep = "SELECT COUNT(*) FROM generate_series(1, 100000) a, generate_series(1, 100000) b"
 
     def test_cannot_use_up_a_sequence(self):
@@ -106,6 +124,7 @@ class TestPostgres(ServerChecks, unittest.TestCase):
 @unittest.skipUnless(os.environ.get("TEST_MYSQL_URL"), "TEST_MYSQL_URL is not set")
 class TestMySql(ServerChecks, unittest.TestCase):
     address = os.environ.get("TEST_MYSQL_URL", "")
+    month = "DATE_FORMAT(sold, '%Y-%m')"
     sleep = "SELECT COUNT(*) FROM information_schema.columns a, information_schema.columns b, information_schema.columns c"
 
 
