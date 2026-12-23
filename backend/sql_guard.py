@@ -71,7 +71,7 @@ def check_sql(sql: str, dialect: Optional[str], known_tables: Optional[set[str]]
         if _has_running_comment(sql, sqlglot_dialect(dialect)):
             return CheckedSql("security", "Comments that a database would run are not allowed.")
     except sqlglot.errors.SqlglotError as error:
-        return CheckedSql("syntax", f"The SQL cannot be read: {str(error).splitlines()[0]}")
+        return CheckedSql("syntax", f"The SQL cannot be read: {re.sub(r' but got <Token.*', '', str(error).splitlines()[0])}")
 
     if len(statements) != 1:
         return CheckedSql("security", "Only one statement is allowed.")

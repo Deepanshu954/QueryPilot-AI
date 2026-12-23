@@ -99,6 +99,7 @@ class TestSqlGuard(unittest.TestCase):
     def test_text_that_cannot_be_read_is_refused(self):
         for sql in ("SELECT revenue FROM", "SELECT (1", "hello there"):
             self.assertIn(self.kind(sql), ("syntax", "security"), sql)
+        self.assertNotIn("Token", check_sql("SELECT revenue FROM", "sqlite", TABLES).message)  # words of the library, not of people
         self.assertEqual(self.kind(""), "syntax")
         self.assertEqual(self.kind("   "), "syntax")
 
