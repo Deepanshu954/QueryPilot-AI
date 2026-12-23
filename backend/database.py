@@ -1,189 +1,192 @@
+"""Opens databases read-only and runs queries on them, with a limit on rows and on time."""
+
 import os
-from typing import Optional
-from dotenv import load_dotenv
-from sqlalchemy import create_engine, text
-from sqlalchemy.orm import sessionmaker
+import re
+import sqlite3
+import time
+from dataclasses import dataclass
+from typing import Any, Optional
+from urllib.parse import unquote
+
 import pandas as pd
+from dotenv import load_dotenv
+from sqlalchemy import create_engine, event, text
+from sqlalchemy.engine import URL, Engine, make_url
+from sqlalchemy.exc import DBAPIError, NoSuchModuleError, SQLAlchemyError
 
 load_dotenv()
 
+# How the kinds of databases are called in an address, and the driver each one needs.
+DRIVERS = {
+    "postgres": "postgresql+psycopg2",
+    "postgresql": "postgresql+psycopg2",
+    "mysql": "mysql+pymysql",
+    "mariadb": "mysql+pymysql",
+    "sqlite": "sqlite",
+    "mssql": "mssql+pyodbc",
+    "snowflake": "snowflake",
+    "bigquery": "bigquery",
+}
+_PACKAGES = {"mssql": "pyodbc", "snowflake": "snowflake-sqlalchemy", "bigquery": "sqlalchemy-bigquery"}
 
-def normalize_connection_string(conn_str: str) -> str:
-    """Normalizes bare postgres/postgresql/mysql URLs to installed SQLAlchemy drivers."""
-    url = conn_str.strip()
-    if url.startswith("postgres://"):
-        return url.replace("postgres://", "postgresql+psycopg2://", 1)
-    if url.startswith("postgresql://"):
-        return url.replace("postgresql://", "postgresql+psycopg2://", 1)
-    if url.startswith("mysql://"):
-        return url.replace("mysql://", "mysql+pymysql://", 1)
-    return url
+MAX_ROWS = 1000  # shown on the page
+MAX_ROWS_FOR_ANALYSIS = 50_000  # for forecasts and drivers, which stay on the server
+MAX_SECONDS = 15
 
 
-# Optional fallback connection via environment variables (MySQL or PostgreSQL)
-DATABASE_URL = os.environ.get("DATABASE_URL")
-if DATABASE_URL:
-    DATABASE_URL = normalize_connection_string(DATABASE_URL)
-else:
-    DB_DIALECT = os.environ.get("DB_DIALECT", "postgresql").strip().lower()
-    DB_HOST = os.environ.get("DB_HOST")
-    default_port = "3306" if DB_DIALECT.startswith("mysql") else "5432"
-    DB_PORT = os.environ.get("DB_PORT", default_port)
-    DB_USER = os.environ.get("DB_USER")
-    DB_PASS = os.environ.get("DB_PASS")
-    DB_NAME = os.environ.get("DB_NAME")
-    if DB_HOST and DB_USER and DB_PASS is not None and DB_NAME:
-        scheme = "mysql+pymysql" if DB_DIALECT.startswith("mysql") else "postgresql+psycopg2"
-        auth = f"{DB_USER}:{DB_PASS}" if DB_PASS else DB_USER
-        DATABASE_URL = f"{scheme}://{auth}@{DB_HOST}:{DB_PORT}/{DB_NAME}"
+class DatabaseProblem(Exception):
+    """A database cannot be connected. The message is meant for the user."""
 
-engine = None
-SessionLocal = None
-if DATABASE_URL:
+
+class QueryFailed(Exception):
+    """A query did not work. `kind` is "sql", "timeout" or "connection": only the first is worth another try."""
+
+    def __init__(self, kind: str, message: str):
+        super().__init__(message)
+        self.kind = kind
+
+
+@dataclass
+class QueryResult:
+    rows: pd.DataFrame
+    cut: bool  # there were more rows than were asked for
+
+
+def hide_passwords(message: str) -> str:
+    """Replaces the password in every database address inside a message."""
+    return re.sub(r"(\w[\w+]*://[^:/@\s]+):(\S+)@", r"\1:***@", message)
+
+
+def parse_address(address: str) -> URL:
+    """Turns an address into its parts. A password may contain any character, encoded or not."""
+    address = address.strip()
+    if "://" not in address:
+        raise DatabaseProblem("This is not a database address. It should look like postgresql://user:password@host:5432/name.")
+    kind = re.split(r"[+:]", address, maxsplit=1)[0].lower()
+    if kind not in DRIVERS:
+        raise DatabaseProblem(f"“{kind}” is not a supported kind of database.")
+
+    with_password = re.fullmatch(r"([^:/]+)://([^:/@]*):(.*)@([^@]*)", address, re.DOTALL)
     try:
-        engine = create_engine(DATABASE_URL)
-        SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
-    except Exception as e:
-        print(f"Failed to create database engine: {e}")
-        engine = None
-        SessionLocal = None
+        if with_password:
+            _, user, password, rest = with_password.groups()
+            url = make_url(f"{kind}://{rest}").set(username=unquote(user), password=unquote(password) if re.search(r"%[0-9A-Fa-f]{2}", password) else password)
+        else:
+            url = make_url(address)
+    except (SQLAlchemyError, ValueError) as error:
+        raise DatabaseProblem("This address cannot be read. Check the port and the special characters.") from error
+    driver = address.split("://", 1)[0].lower()
+    return url.set(drivername=driver if "+" in driver and kind not in ("postgres", "mariadb") else DRIVERS[kind])
 
-def get_db():
-    if not SessionLocal:
-        yield None
-        return
-    db = SessionLocal()
-    try:
-        yield db
-    finally:
-        db.close()
 
-def get_routing_engine(query: str):
-    """Dynamically routes the query to the correct connected data source based on table names."""
+def configured_address() -> Optional[URL]:
+    """The database from the settings: DATABASE_URL, or the separate DB_* values."""
+    whole = os.environ.get("DATABASE_URL", "").strip()
+    if whole:
+        return parse_address(whole)
+    host, user, name = (os.environ.get(key, "").strip() for key in ("DB_HOST", "DB_USER", "DB_NAME"))
+    if not (host and user and name):
+        return None
+    kind = os.environ.get("DB_DIALECT", "postgresql").strip().lower()
+    default_port = 3306 if kind in ("mysql", "mariadb") else 5432
+    return URL.create(DRIVERS.get(kind, DRIVERS["postgresql"]), user, os.environ.get("DB_PASS") or None, host, int(os.environ.get("DB_PORT") or default_port), name)
+
+
+def _sqlite_engine(url: URL) -> Engine:
+    path = url.database
+    if not path or not os.path.isfile(path):
+        raise DatabaseProblem(f"There is no SQLite file called “{path or ''}”.")
+    # mode=ro: SQLite never creates the file and never writes to it.
+    return create_engine("sqlite://", creator=lambda: sqlite3.connect(f"file:{os.path.abspath(path)}?mode=ro", uri=True, check_same_thread=False))
+
+
+def open_engine(address: str | URL) -> Engine:
+    """Opens a database and checks that it answers. Every connection may only read."""
+    url = address if isinstance(address, URL) else parse_address(address)
+    kind = url.get_backend_name()
     try:
-        from .data_sources import _CONNECTED_SOURCES, init_default_source
-        if not _CONNECTED_SOURCES:
-            init_default_source()
-        if not _CONNECTED_SOURCES:
-            return None
-            
-        import sqlglot
+        engine = _sqlite_engine(url) if kind == "sqlite" else create_engine(url, pool_pre_ping=True, pool_size=3, max_overflow=2, pool_recycle=1800, connect_args={"connect_timeout": 8} if kind in ("postgresql", "mysql") else {})
+    except (ModuleNotFoundError, NoSuchModuleError) as error:
+        raise DatabaseProblem(f"The driver for this kind of database is not installed. Run: pip install {_PACKAGES.get(kind, kind)}") from error
+
+    @event.listens_for(engine, "connect")
+    def only_read(connection: Any, _: Any) -> None:
+        if kind == "sqlite":
+            connection.execute("PRAGMA query_only = ON")
+        elif kind == "postgresql":
+            connection.set_session(readonly=True)
+        elif kind == "mysql":
+            with connection.cursor() as cursor:
+                cursor.execute("SET SESSION TRANSACTION READ ONLY")
+            connection.commit()
+
+    try:
+        with engine.connect() as connection:
+            connection.execute(text("SELECT 1"))
+    except (SQLAlchemyError, sqlite3.Error) as error:
+        engine.dispose()
+        raise DatabaseProblem(f"The database does not answer: {_first_line(error)}") from error
+    return engine
+
+
+def _first_line(error: Exception) -> str:
+    """What the database itself said, without SQLAlchemy's additions."""
+    original = getattr(error, "orig", None) or error
+    message = original.args[1] if len(original.args) > 1 and isinstance(original.args[1], str) else str(original)
+    return hide_passwords(message.strip().split("\n")[0])
+
+
+def _limit_time(connection: Any, kind: str, seconds: float) -> None:
+    milliseconds = int(seconds * 1000)
+    if kind == "sqlite":
+        end = time.monotonic() + seconds
+        connection.connection.driver_connection.set_progress_handler(lambda: time.monotonic() > end, 10_000)
+    elif kind == "postgresql":
+        connection.execute(text(f"SET LOCAL statement_timeout = {milliseconds}"))
+    elif kind == "mysql":
         try:
-            parsed = sqlglot.parse_one(query)
-            tables = [table.name.lower() for table in parsed.find_all(sqlglot.exp.Table)]
-        except:
-            tables = []
-            
-        if not tables:
-            return _CONNECTED_SOURCES[0].engine
-            
-        # Prefer the most recently connected source when multiple sources share table names
-        for src in reversed(_CONNECTED_SOURCES):
-            src_tables = [t["name"].lower() for t in src.metadata_cache.get("tables", [])]
-            # If any of the queried tables match this source, use this source's engine
-            if any(t in src_tables for t in tables):
-                return src.engine
-                
-        # Fallback to the most recently connected source if we can't match
-        return _CONNECTED_SOURCES[-1].engine
-    except Exception as e:
-        print(f"Routing error: {e}")
-        return None
+            connection.execute(text(f"SET SESSION max_execution_time = {milliseconds}"))
+        except DBAPIError:  # MariaDB has another name for it, and counts in seconds
+            connection.execute(text(f"SET SESSION max_statement_time = {seconds}"))
 
 
-def _normalize_sqlglot_dialect(sqlalchemy_dialect: Optional[str]) -> Optional[str]:
-    if not sqlalchemy_dialect:
-        return None
-    name = sqlalchemy_dialect.lower()
-    if name.startswith("postgres"):
-        return "postgres"
-    if name.startswith("mysql"):
-        return "mysql"
-    if name.startswith("sqlite"):
-        return "sqlite"
-    return name
+def _distinct(names: list[str]) -> list[str]:
+    """Two columns called id become id and id_2."""
+    seen: dict[str, int] = {}
+    out = []
+    for name in names:
+        seen[name] = seen.get(name, 0) + 1
+        out.append(name if seen[name] == 1 else f"{name}_{seen[name]}")
+    return out
 
 
-def get_active_dialect(query: Optional[str] = None) -> str:
-    """Returns the sqlglot-compatible dialect for the routed or fallback DB engine."""
-    target_engine = get_routing_engine(query) if query else None
-    if not target_engine:
+_TIMEOUTS = ("interrupted", "statement timeout", "maximum statement execution time", "max_statement_time")
+
+
+def run_query(engine: Engine, sql: str, most: int = MAX_ROWS, seconds: float = MAX_SECONDS) -> QueryResult:
+    """Runs one checked statement and returns at most `most` rows. Raises QueryFailed."""
+    kind = engine.dialect.name
+    try:
+        connection = engine.connect()
+    except (SQLAlchemyError, sqlite3.Error) as error:
+        raise QueryFailed("connection", _first_line(error)) from error
+    with connection:
         try:
-            from .data_sources import _CONNECTED_SOURCES
-            if _CONNECTED_SOURCES:
-                target_engine = _CONNECTED_SOURCES[-1].engine
-        except Exception:
-            pass
-    if not target_engine:
-        target_engine = engine
-    dialect = _normalize_sqlglot_dialect(getattr(getattr(target_engine, "dialect", None), "name", None))
-    return dialect or "postgres"
-
-
-def enforce_read_only(query: str, dialect: Optional[str] = None) -> Optional[str]:
-    """Checks the SQL AST to ensure it is a single, purely read-only query (fails closed)."""
-    if not query or not query.strip():
-        return "Security Violation: Empty SQL query."
-    try:
-        import sqlglot
-        statements = sqlglot.parse(query, read=dialect) if dialect else sqlglot.parse(query)
-        if len(statements) != 1 or statements[0] is None:
-            return "Security Violation: Exactly one SQL statement is permitted."
-
-        parsed = statements[0]
-        if not isinstance(parsed, (sqlglot.exp.Select, sqlglot.exp.Union)):
-            return "Security Violation: Only SELECT queries are permitted."
-
-        # Reject nested/CTE data-modifying or DDL expressions
-        disallowed_names = ("Insert", "Update", "Delete", "Drop", "Create", "Alter", "Command", "Merge", "TruncateTable")
-        disallowed_types = tuple(getattr(sqlglot.exp, n) for n in disallowed_names if hasattr(sqlglot.exp, n))
-        if disallowed_types:
-            for expr in parsed.walk():
-                if isinstance(expr, disallowed_types):
-                    return "Security Violation: Data modification or DDL statements are not permitted."
-        return None
-    except Exception:
-        return "Security Violation: Unable to verify read-only SQL syntax."
-
-def execute_read_query(query: str):
-    """Executes a read-only query and returns the results as a list of dictionaries."""
-    target_engine = get_routing_engine(query) or engine
-    if not target_engine:
-        return {"error": "No database connected. Please connect a data source in the UI."}
-        
-    dialect = _normalize_sqlglot_dialect(getattr(getattr(target_engine, "dialect", None), "name", None))
-    violation = enforce_read_only(query, dialect=dialect)
-    if violation:
-        return {"status": "error", "message": violation}
-        
-    try:
-        with target_engine.connect() as conn:
-            result = conn.execute(text(query))
-            if result.returns_rows:
-                rows = result.fetchall()
-                columns = result.keys()
-                data = [dict(zip(columns, row)) for row in rows]
-                return {"status": "success", "data": data}
-            else:
-                return {"status": "error", "message": "Query did not return any rows."}
-    except Exception as e:
-        return {"status": "error", "message": str(e)}
-
-def execute_read_query_df(query: str) -> pd.DataFrame:
-    """Executes a query and returns a pandas DataFrame for forecasting/analysis."""
-    target_engine = get_routing_engine(query) or engine
-    if not target_engine:
-        return pd.DataFrame({"error": ["No database connected. Please connect a data source in the UI."]})
-        
-    dialect = _normalize_sqlglot_dialect(getattr(getattr(target_engine, "dialect", None), "name", None))
-    violation = enforce_read_only(query, dialect=dialect)
-    if violation:
-        return pd.DataFrame({"error": [violation]})
-        
-    try:
-        with target_engine.connect() as conn:
-            df = pd.read_sql(text(query), conn)
-            return df
-    except Exception as e:
-        print(f"Query Execution Error: {e}")
-        return pd.DataFrame({"error": [str(e)]})
+            _limit_time(connection, kind, seconds)
+            # no_parameters: a colon or a percent sign in the SQL is just text. stream_results: rows are
+            # fetched as they are read, so a table with a million rows does not fill the memory.
+            result = connection.execution_options(stream_results=True, no_parameters=True).exec_driver_sql(sql)
+            rows = result.fetchmany(most + 1)
+            columns = _distinct(list(result.keys()))
+            result.close()
+        except (SQLAlchemyError, sqlite3.Error) as error:
+            message = _first_line(error)
+            if any(words in message.lower() for words in _TIMEOUTS):
+                raise QueryFailed("timeout", f"The query took longer than {seconds:g} seconds and was stopped.") from error
+            lost = isinstance(error, DBAPIError) and error.connection_invalidated
+            raise QueryFailed("connection" if lost else "sql", message) from error
+        finally:
+            if kind == "sqlite":
+                connection.connection.driver_connection.set_progress_handler(None, 0)
+    frame = pd.DataFrame.from_records([tuple(r) for r in rows[:most]], columns=columns, coerce_float=True)
+    return QueryResult(frame, cut=len(rows) > most)

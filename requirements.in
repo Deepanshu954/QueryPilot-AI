@@ -1,0 +1,24 @@
+# The packages this project uses itself. requirements.txt is made from this list, with exact versions:
+#   uv pip compile requirements.in --universal --python-version 3.12 -o requirements.txt && cp requirements.txt backend/
+fastapi
+uvicorn[standard]
+langgraph
+langchain-core
+langchain-google-genai
+langchain-groq
+python-dotenv
+pydantic
+chromadb
+tokenizers<1  # ChromaDB 1.5 calls a function that version 1.0 no longer has
+sqlglot
+prophet
+xgboost
+shap
+scikit-learn
+statsmodels
+sqlalchemy
+pandas
+numpy
+psycopg2-binary
+pymysql
+cryptography
