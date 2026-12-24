@@ -5,99 +5,68 @@ Tables that are already there are never touched, unless you ask for it with --re
 
 import argparse
 import sys
-from datetime import datetime
+from datetime import date
 
 import numpy as np
 import pandas as pd
 from sqlalchemy import Date, String, create_engine, inspect, text
+from sqlalchemy.engine import Engine
 
-from .database import DatabaseProblem, configured_address
-
-
-def _sample_data() -> tuple[pd.DataFrame, pd.DataFrame]:
-    print("Generating synthetic products...")
-    products = [
-        {"product_id": 1, "name": "Enterprise Analytics Suite", "price": 5000.0, "category": "Software"},
-        {"product_id": 2, "name": "Cloud Storage 1TB", "price": 120.0, "category": "Infrastructure"},
-        {"product_id": 3, "name": "Cybersecurity Audit", "price": 15000.0, "category": "Services"},
-        {"product_id": 4, "name": "AI Copilot License", "price": 300.0, "category": "Software"}
-    ]
-    df_products = pd.DataFrame(products)
-
-    print("Generating synthetic sales data (January 2024 to June 2026)...")
-    np.random.seed(42)
-    start_date = datetime(2024, 1, 1)
-    end_date = datetime(2026, 6, 1)
-    date_range = pd.date_range(start_date, end_date, freq='D')
-    
-    regions = ["North America", "Europe", "Asia-Pacific", "Latin America"]
-    
-    sales_data = []
-    transaction_id = 1
-    
-    for d in date_range:
-        # Base daily transactions: 50 to 150
-        num_transactions = np.random.randint(50, 150)
-        
-        # Seasonality: higher sales in Q4 (Oct, Nov, Dec)
-        if d.month in [10, 11, 12]:
-            num_transactions = int(num_transactions * 1.5)
-            
-        # Growth trend: general upward trend over the years
-        days_passed = (d - start_date).days
-        trend_multiplier = 1 + (days_passed / 730) * 0.5
-        num_transactions = int(num_transactions * trend_multiplier)
-
-        for _ in range(num_transactions):
-            product = np.random.choice(products)
-            region = np.random.choice(regions, p=[0.4, 0.3, 0.2, 0.1])
-            quantity = np.random.randint(1, 10)
-            
-            # Anomaly: Asia-Pacific sees a huge spike for AI Copilot in early 2026
-            if region == "Asia-Pacific" and product["product_id"] == 4 and d.year == 2026 and d.month <= 3:
-                quantity = int(quantity * 3)
-
-            sales_data.append({
-                "id": transaction_id,
-                "date": d.date(),
-                "product_id": product["product_id"],
-                "region": region,
-                "quantity": quantity,
-                "revenue": quantity * product["price"],
-                "category": product["category"]
-            })
-            transaction_id += 1
-
-    df_sales = pd.DataFrame(sales_data)
-    print(f"Generated {len(df_sales)} sales records.")
-    return df_products, df_sales
+from .adapters.databases.connector import Connector
+from .adapters.databases.demo import FIRST_DAY, LAST_DAY, PRODUCTS, REGIONS
+from .core.problems import DatabaseProblem
+from .settings import Settings
 
 
-def seed_database(replace: bool = False) -> None:
+def sample_sales() -> pd.DataFrame:
+    """About 128,000 sales: more towards the end of a year, slowly growing, and the same for everybody."""
+    chance = np.random.default_rng(42)
+    days = pd.date_range(FIRST_DAY, LAST_DAY, freq="D")
+    autumn = np.where(days.month >= 10, 1.5, 1.0)
+    growth = 1 + np.arange(len(days)) / 730 * 0.5
+    per_day = (chance.integers(50, 150, len(days)) * autumn * growth).astype(int)
+
+    count = int(per_day.sum())
+    product = chance.integers(0, len(PRODUCTS), count)
+    sales = pd.DataFrame({
+        "id": np.arange(1, count + 1),
+        "date": np.repeat(days.date, per_day),
+        "product_id": [PRODUCTS[p][0] for p in product],
+        "region": chance.choice(list(REGIONS), count, p=list(REGIONS.values())),
+        "quantity": chance.integers(1, 10, count),
+        "category": [PRODUCTS[p][3] for p in product],
+    })
+    # Something to discover: the licence sells three times as well in Asia-Pacific in early 2026.
+    boom = (sales["region"] == "Asia-Pacific") & (sales["product_id"] == 4) & (sales["date"] >= date(2026, 1, 1)) & (sales["date"] < date(2026, 4, 1))
+    sales.loc[boom, "quantity"] *= 3
+    sales["revenue"] = sales["quantity"] * np.array([PRODUCTS[p][2] for p in product])
+    return sales[["id", "date", "product_id", "region", "quantity", "revenue", "category"]]
+
+
+def fill(engine: Engine, replace: bool) -> str:
+    """Writes both tables. The only place in this project that writes to a database."""
+    there = {"sales", "products"} & {name.lower() for name in inspect(engine).get_table_names()}
+    if there and not replace:
+        raise DatabaseProblem(f"This database already has: {', '.join(sorted(there))}. Nothing was changed. To delete these tables and write the sample data, add --replace.")
+
+    products, sales = pd.DataFrame(PRODUCTS, columns=["product_id", "name", "price", "category"]), sample_sales()
+    products.to_sql("products", engine, index=False, if_exists="replace", dtype={"name": String(255), "category": String(100)})
+    sales.to_sql("sales", engine, index=False, if_exists="replace", chunksize=5000, dtype={"date": Date(), "region": String(100), "category": String(100)})
+    if engine.dialect.name in ("mysql", "postgresql"):
+        with engine.begin() as connection:
+            connection.execute(text("ALTER TABLE products ADD PRIMARY KEY (product_id)"))
+            connection.execute(text("ALTER TABLE sales ADD PRIMARY KEY (id)"))
+    return f"Done. {len(sales):,} sales and {len(products)} products are in your {engine.dialect.name} database."
+
+
+def seed_database(settings: Settings, replace: bool = False) -> str:
+    connector = Connector()
+    address = settings.database_url or (connector.address(settings.database_parts["kind"], settings.database_parts) if settings.database_parts else "")
+    if not address:
+        raise DatabaseProblem("There is no database in the settings. Set DATABASE_URL, or DB_HOST, DB_USER, DB_PASS and DB_NAME, in the file .env.")
+    engine = create_engine(connector.parse(address)[1])
     try:
-        address = configured_address()
-    except DatabaseProblem as problem:
-        sys.exit(str(problem))
-    if address is None:
-        sys.exit("There is no database in the settings. Set DATABASE_URL, or DB_HOST, DB_USER, DB_PASS and DB_NAME, in the file .env.")
-
-    # The only place in this project that writes to a database.
-    engine = create_engine(address)
-    kind = engine.dialect.name
-    try:
-        there = {"sales", "products"} & {name.lower() for name in inspect(engine).get_table_names()}
-        if there and not replace:
-            sys.exit(f"This database already has: {', '.join(sorted(there))}. Nothing was changed. To delete these tables and write the sample data, add --replace.")
-
-        products, sales = _sample_data()
-        print(f"Writing to the {kind} database...")
-        products.to_sql("products", engine, index=False, if_exists="replace", dtype={"name": String(255), "category": String(100)})
-        sales.to_sql("sales", engine, index=False, if_exists="replace", chunksize=5000, dtype={"date": Date(), "region": String(100), "category": String(100)})
-        if kind in ("mysql", "postgresql"):
-            with engine.begin() as connection:
-                connection.execute(text("ALTER TABLE products ADD PRIMARY KEY (product_id)"))
-                connection.execute(text("ALTER TABLE sales ADD PRIMARY KEY (id)"))
-        print("Done.")
+        return fill(engine, replace)
     finally:
         engine.dispose()
 
@@ -105,4 +74,7 @@ def seed_database(replace: bool = False) -> None:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Fills the database from the settings with sample data.")
     parser.add_argument("--replace", action="store_true", help="delete existing tables called sales and products first")
-    seed_database(parser.parse_args().replace)
+    try:
+        print(seed_database(Settings.load(), parser.parse_args().replace))
+    except DatabaseProblem as problem:
+        sys.exit(str(problem))

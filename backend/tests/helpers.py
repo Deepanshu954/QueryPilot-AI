@@ -1,11 +1,25 @@
-"""Small databases for the tests."""
+"""Small databases and stand-ins for the tests."""
 
+import json
 import os
 import sqlite3
 import tempfile
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+from backend.adapters.databases.connector import Connector
+from backend.core.data import DataSource
+from backend.core.ports import LanguageModel
 
 _folder = tempfile.TemporaryDirectory()
 _count = 0
+
+OLD_SHOP = "CREATE TABLE orders(id INTEGER, amount REAL); INSERT INTO orders VALUES (1,10),(2,20);"
+NEW_SHOP = "CREATE TABLE orders(id INTEGER, total REAL, buyer TEXT); INSERT INTO orders VALUES (1,5,'Asha');"
+OFFICE = "CREATE TABLE staff(id INTEGER, name TEXT); INSERT INTO staff VALUES (1,'Asha'),(2,'Ravi');"
+MONTHS = "SELECT strftime('%Y-%m', date) AS month, SUM(revenue) AS revenue FROM sales GROUP BY month"
+REGIONS = "SELECT region, SUM(revenue) AS revenue FROM sales GROUP BY region ORDER BY revenue DESC"
 
 
 def sqlite_address(script: str) -> str:
@@ -19,9 +33,8 @@ def sqlite_address(script: str) -> str:
     return f"sqlite:///{path}"
 
 
-OLD_SHOP = "CREATE TABLE orders(id INTEGER, amount REAL); INSERT INTO orders VALUES (1,10),(2,20);"
-NEW_SHOP = "CREATE TABLE orders(id INTEGER, total REAL, buyer TEXT); INSERT INTO orders VALUES (1,5,'Asha');"
-OFFICE = "CREATE TABLE staff(id INTEGER, name TEXT); INSERT INTO staff VALUES (1,'Asha'),(2,'Ravi');"
+def connect(name: str, script: str) -> DataSource:
+    return Connector().connect(name, "SQLite", sqlite_address(script))
 
 
 class FakeGemini:
@@ -31,11 +44,9 @@ class FakeGemini:
     that gets the prompt and returns (status, text).
     """
 
-    def __init__(self, answers):
-        import json
-        import threading
-        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    NAMES = {429: "RESOURCE_EXHAUSTED", 404: "NOT_FOUND", 503: "UNAVAILABLE", 500: "INTERNAL", 400: "INVALID_ARGUMENT"}
 
+    def __init__(self, answers):
         self.models: list[str] = []
         self.prompts: list[str] = []
         fake = self
@@ -47,9 +58,9 @@ class FakeGemini:
                 fake.models.append(self.path.split("/models/")[1].split(":")[0])
                 fake.prompts.append(prompt)
                 status, text = answers(prompt) if callable(answers) else answers[min(len(fake.prompts), len(answers)) - 1]
-                names = {429: "RESOURCE_EXHAUSTED", 404: "NOT_FOUND", 503: "UNAVAILABLE", 500: "INTERNAL", 400: "INVALID_ARGUMENT"}
-                reply = {"candidates": [{"content": {"role": "model", "parts": [{"text": text}]}, "finishReason": "STOP"}]} if status == 200 else {"error": {"code": status, "message": text, "status": names.get(status, "UNKNOWN")}}
-                data = json.dumps(reply).encode()
+                good = {"candidates": [{"content": {"role": "model", "parts": [{"text": text}]}, "finishReason": "STOP"}]}
+                bad = {"error": {"code": status, "message": text, "status": fake.NAMES.get(status, "UNKNOWN")}}
+                data = json.dumps(good if status == 200 else bad).encode()
                 self.send_response(status)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(data)))
@@ -61,38 +72,40 @@ class FakeGemini:
 
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
-        self.settings = {"GEMINI_API_KEY": "test-key", "GOOGLE_GEMINI_BASE_URL": f"http://127.0.0.1:{self.server.server_port}", "NO_PROXY": "127.0.0.1"}
+        self.environment = {"GOOGLE_GEMINI_BASE_URL": f"http://127.0.0.1:{self.server.server_port}", "NO_PROXY": "127.0.0.1"}
 
     def close(self):
         self.server.shutdown()
         self.server.server_close()
 
 
-class ScriptedAi:
-    """Stands in for ai.ask: recognises which of the four prompts it got and gives the reply written for it."""
+class ScriptedModel(LanguageModel):
+    """Stands in for the AI: recognises which of the three prompts it got and gives the reply written for it.
 
-    def __init__(self, sql="SELECT region, SUM(revenue) AS revenue FROM sales GROUP BY region ORDER BY revenue DESC", intent=None, layout=None, answer="A summary.", slow_layout=0.0):
-        self.sql = [sql] if isinstance(sql, (str, Exception)) else list(sql)
-        self.intent = intent or {"intent": "data_query"}
-        self.layout = layout if layout is not None else {"title": "Revenue", "charts": [{"id": "c1", "type": "bar", "title": "Revenue by region", "data_source_col_x": "region", "data_source_col_y": "revenue"}]}
-        self.answer, self.slow_layout = answer, slow_layout
-        self.prompts: dict[str, list[str]] = {"intent": [], "sql": [], "layout": [], "answer": []}
+    A reply can be a text, a dictionary, an exception, or a list of these for one try after the other.
+    """
+
+    def __init__(self, sql=REGIONS, intent=None, answer="A summary.", pause: float = 0.0):
+        self.replies = {"understand": intent or {"kind": "data"}, "write": sql, "answer": answer}
+        self.prompts: dict[str, list[str]] = {"understand": [], "write": [], "answer": []}
+        self.pause = pause
+        self._lock = threading.Lock()
 
     @property
-    def calls(self):
+    def calls(self) -> dict[str, int]:
         return {kind: len(prompts) for kind, prompts in self.prompts.items() if prompts}
 
-    def __call__(self, prompt):
-        import json
-        import time
-
-        kind = "intent" if "Sort the message" in prompt else "sql" if "---SQL---" in prompt else "layout" if "Choose up to 4 charts" in prompt else "answer"
-        self.prompts[kind].append(prompt)
-        if kind == "layout":
-            time.sleep(self.slow_layout)
-        reply = {"intent": self.intent, "sql": self.sql[min(len(self.prompts["sql"]), len(self.sql)) - 1], "layout": self.layout, "answer": self.answer}[kind]
+    def ask(self, prompt: str) -> str:
+        kind = "understand" if "Sort the message" in prompt else "write" if "---SQL---" in prompt else "answer"
+        with self._lock:
+            self.prompts[kind].append(prompt)
+            count = len(self.prompts[kind])
+        time.sleep(self.pause)
+        reply = self.replies[kind]
+        if isinstance(reply, list):
+            reply = reply[min(count, len(reply)) - 1]
         if isinstance(reply, Exception):
             raise reply
-        if kind == "sql" and "---SQL---" not in reply:
-            reply = f"PLAN:\n- read\n---SQL---\n{reply}"
+        if kind == "write" and "---SQL---" not in reply:
+            reply = f"MEANS: What was asked.\nPLAN:\n- read\n---SQL---\n{reply}"
         return reply if isinstance(reply, str) else json.dumps(reply)
