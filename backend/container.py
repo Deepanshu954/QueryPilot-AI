@@ -8,6 +8,7 @@ from typing import Optional
 
 from .adapters.ai.factory import language_model
 from .adapters.databases.connector import Connector
+from .adapters.databases.files import CsvFile, FileShelf
 from .adapters.databases.pool import SourcePool
 from .adapters.search.fallback import WithReserve
 from .adapters.search.meaning import MeaningSearch
@@ -28,7 +29,8 @@ class Container:
     def __init__(self, settings: Settings, model: Optional[LanguageModel] = None):
         self.settings = settings
         search = WithReserve(MeaningSearch(), WordSearch())
-        self.connector = Connector()
+        self.files = FileShelf()
+        self.connector = Connector([*Connector.STANDARD, CsvFile(self.files)])
         self.directory = SourcePool(self.connector, settings, on_change=search.forget)
 
         router, analyst, self.ideas = QueryRouter(SqlGuard()), Analyst(), QuestionIdeas()

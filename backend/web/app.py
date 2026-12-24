@@ -8,7 +8,7 @@ from fastapi.staticfiles import StaticFiles
 
 from ..container import Container
 from .problems import answer_problems
-from .routes import calculations, databases, questions, session
+from .routes import calculations, databases, files, questions, session
 from .visitors import Reception
 
 PAGE = Path(__file__).resolve().parents[2] / "frontend" / "dist"
@@ -22,7 +22,7 @@ def create_app(container: Container) -> FastAPI:
     answer_problems(app)
 
     api = APIRouter(prefix="/api")
-    for part in (session, questions, calculations, databases):
+    for part in (session, questions, calculations, databases, files):
         api.include_router(part.router)
     app.include_router(api)
 

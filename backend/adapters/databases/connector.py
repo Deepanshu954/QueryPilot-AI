@@ -25,7 +25,7 @@ class Connector:
 
     def kinds(self) -> list[dict]:
         """What the page has to know to offer every kind of database."""
-        return [{"kind": d.language.title, "fields": list(d.fields), "port": d.port, "example": d.example, "needs": d.package} for d in self._drivers]
+        return [{"kind": d.language.title, "fields": list(d.fields), "port": d.port, "example": d.example, "needs": d.package} for d in self._drivers if d.fields]
 
     def address(self, kind: str, fields: Mapping[str, str]) -> str:
         """The address made of the single fields of a form."""
@@ -70,5 +70,6 @@ class Connector:
         if not tables:
             database.close()
             raise DatabaseProblem("The database answers, but it has no tables that this account can see.")
+        driver.describe(database, tables)
         return DataSource(name, kind or driver.language.title, database, tables)
 

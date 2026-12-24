@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from ...core.data import DataSource
 from ...services.parts import table_part
+from ...services.workspace import Workspace
 from ..visitors import Owner, Services, Welcome
 
 router = APIRouter(prefix="/databases")
@@ -32,11 +33,12 @@ class NewDatabase(BaseModel):
         return value
 
 
-def _describe(source: DataSource, own: bool) -> dict:
+def _describe(source: DataSource, workspace: Workspace) -> dict:
     tables = [source.tables[name] for name in sorted(source.tables)]
     with_columns = sum(len(t.columns) for t in tables) <= COLUMNS_IN_THE_LIST
     listed = [{"name": t.name, "about": t.about, "columns": [asdict(c) for c in t.columns] if with_columns else []} for t in tables]
-    return {"name": source.name, "kind": source.kind, "own": own, "problem": source.problem, "tables": listed}
+    missing = workspace.file_of(source.name) if source.missing_file else None
+    return {"name": source.name, "kind": source.kind, "own": workspace.is_own(source.name), "problem": source.problem, "missing_file": missing, "tables": listed}
 
 
 @router.get("")
@@ -45,7 +47,7 @@ def list_databases(who: Welcome, services: Services, response: Response) -> dict
     who.save_if_new(response)
     sources = who.workspace.sources()
     return {
-        "databases": [_describe(s, who.workspace.is_own(s.name)) for s in sources],
+        "databases": [_describe(s, who.workspace) for s in sources],
         "ideas": [asdict(idea) for idea in services.ideas.starters([s for s in sources if s.answers])],
         "kinds": services.connector.kinds(),
         "notice": who.workspace.notice,
@@ -61,7 +63,7 @@ def add_database(body: NewDatabase, who: Owner, services: Services, response: Re
 
 
 @router.delete("/{name}")
-def remove_database(name: str, who: Owner, response: Response) -> dict:
+def remove_database(name: str, who: Welcome, response: Response) -> dict:
     who.workspace.remove(name)
     who.save(response)
     return {"status": "ok"}

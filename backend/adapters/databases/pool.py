@@ -7,7 +7,7 @@ from typing import Callable, Hashable, Optional
 
 from ...core.data import DataSource, SavedDatabase, Table
 from ...core.ports import SourceDirectory
-from ...core.problems import DatabaseProblem
+from ...core.problems import DatabaseProblem, FileMissing
 from ...settings import Settings
 from .connector import Connector
 from .demo import DemoShop
@@ -87,7 +87,7 @@ class SourcePool(SourceDirectory):
             try:
                 place.source, place.until = self._connector.connect(saved.name, saved.kind, saved.address), time.monotonic() + self.LOOK_AGAIN
             except DatabaseProblem as problem:
-                place.source, place.until = DataSource(saved.name, saved.kind, None, {}, problem=str(problem)), time.monotonic() + self.TRY_AGAIN
+                place.source, place.until = DataSource(saved.name, saved.kind, None, {}, problem=str(problem), missing_file=isinstance(problem, FileMissing)), time.monotonic() + self.TRY_AGAIN
             return place.source
 
     def _read_again(self, place: _Place) -> None:

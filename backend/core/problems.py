@@ -17,6 +17,10 @@ class DatabaseProblem(Problem):
     """A database cannot be connected."""
 
 
+class FileMissing(DatabaseProblem):
+    """The server does not have this file any more. Whoever has it can send it again."""
+
+
 class QueryFailed(Problem):
     """A query did not work. Its kind is "sql", "timeout" or "connection": only the first is worth another try."""
 

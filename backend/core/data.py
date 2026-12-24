@@ -66,6 +66,7 @@ class DataSource:
     tables: dict[str, Table]
     glossary: dict[str, str] = field(default_factory=dict)
     problem: Optional[str] = None  # why it does not answer at the moment
+    missing_file: bool = False  # it was made of a file that this server does not have any more
     id: str = field(default_factory=lambda: uuid.uuid4().hex)
 
     @property

@@ -15,7 +15,8 @@ from sqlalchemy.engine import URL, Connection, CursorResult, Engine
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.pool import QueuePool
 
-from ...core.data import SqlLanguage
+from ...core.data import SqlLanguage, Table
+from ...core.ports import Database
 from ...core.problems import DatabaseProblem
 
 
@@ -57,6 +58,9 @@ class Driver(ABC):
 
     def release(self, connection: Any) -> None:
         """Called after every query, also after one that failed."""
+
+    def describe(self, database: Database, tables: dict[str, Table]) -> None:
+        """Adds what this kind of database knows about its tables besides names and types."""
 
 
 class PostgreSql(Driver):
