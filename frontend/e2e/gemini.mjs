@@ -23,7 +23,7 @@ const QUESTIONS = [
   { ask: /total revenue\b/i, sql: 'SELECT SUM(revenue) AS total_revenue, COUNT(*) AS sales FROM sales', means: 'The revenue and the number of all sales.', answer: 'The shop has made 32.6 million dollars with 1,244 sales.' },
   { ask: /10 newest (\w+)/i, build: (m) => ({ sql: `SELECT * FROM ${m[1]} LIMIT 10`, chart: 'table', means: `Ten rows of ${m[1]}.` }), answer: 'Here are the records you asked for.' },
   { ask: /people per city/i, sql: 'SELECT city, COUNT(*) AS people FROM staff GROUP BY city', database: 'Office', chart: 'bars', means: 'The number of people per city.', answer: 'Most people work in Pune.' },
-  { ask: /visitors per city/i, sql: 'SELECT city, SUM(visitors) AS visitors FROM cities GROUP BY city ORDER BY visitors DESC', database: 'Cities', chart: 'bars', means: 'All visitors, added up per city.', answer: 'Mumbai has the most visitors.' },
+  { ask: /visitors per city/i, sql: 'SELECT city, SUM(visitors) AS visitors FROM cities GROUP BY city ORDER BY visitors DESC', database: 'cities', chart: 'bars', means: 'All visitors, added up per city.', answer: 'Mumbai has the most visitors.' },
 ];
 
 const match = (question) => {

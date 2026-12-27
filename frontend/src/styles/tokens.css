@@ -14,6 +14,7 @@
   --ground: light-dark(#f3f7fd, #0f1535);
   --paper: light-dark(#ffffff, #171e45);
   --wash: light-dark(#e6eefa, #232d5e);
+  --chip: light-dark(rgb(255 255 255 / 0.8), #252f63); /* on the sky */
 
   --route: light-dark(#cf1578, #ff62ae);
   --route-deep: light-dark(#ae0b61, #ff8cc4);

@@ -7,7 +7,7 @@ import { layout, progressOf, STOPS } from './flight';
 export function Progress({ steps }: { steps: Step[] }) {
   const [box, width] = useWidth<HTMLDivElement>(760);
   const height = 92;
-  const flight = useMemo(() => layout(width, height - 6), [width]);
+  const flight = useMemo(() => layout({ left: 20, top: 20, right: width - 20, bottom: height - 20 }), [width]);
   const states = progressOf(steps, false);
   const running = STOPS.filter((s) => states[s.id] === 'running');
   const ahead = Math.max(0, ...STOPS.filter((s) => states[s.id] !== 'waiting').map((s) => flight.along[s.id] ?? 0));
@@ -30,13 +30,14 @@ export function Progress({ steps }: { steps: Step[] }) {
   );
 }
 
-/** The whole way in small, for an answer that is complete. */
-export function SmallFlight() {
-  const flight = useMemo(() => layout(150, 30), []);
+/** The way in small, for a question that has ended. What it did not reach stays grey. */
+export function SmallFlight({ steps }: { steps: Step[] }) {
+  const flight = useMemo(() => layout({ left: 6, top: 5, right: 144, bottom: 27 }), []);
+  const states = progressOf(steps, true);
   return (
-    <svg className="small-flight" width="150" height="34" viewBox="0 -2 150 34" aria-hidden="true">
-      {flight.legs.map(({ path }) => <path key={path} className="leg" d={path} />)}
-      {STOPS.map((stop, i) => <circle key={stop.id} cx={flight.points[i][0]} cy={flight.points[i][1]} r="3" />)}
+    <svg className="small-flight" width="150" height="34" viewBox="0 0 150 34" aria-hidden="true">
+      {flight.legs.map(({ to, path }) => <path key={path} className="leg" data-state={states[to]} d={path} />)}
+      {STOPS.map((stop, i) => <circle key={stop.id} data-state={states[stop.id]} cx={flight.points[i][0]} cy={flight.points[i][1]} r="3" />)}
     </svg>
   );
 }

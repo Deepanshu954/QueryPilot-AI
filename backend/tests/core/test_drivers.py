@@ -51,11 +51,18 @@ class TestDrivers(unittest.TestCase):
         self.assertGreater(effects["Services"], 1500)
         self.assertLess(effects["Storage"], -1500)
 
-    def test_numbers_are_compared_low_against_high(self):
-        low, high = self.report.drivers[1].effects
-        self.assertEqual((low.label, high.label), ("1 to 4", "7 to 9"))
+    def test_numbers_are_compared_in_thirds(self):
+        low, middle, high = self.report.drivers[1].effects
+        self.assertEqual((low.label, middle.label, high.label), ("1 to 4", "5 to 6", "7 to 9"))
         self.assertLess(low.amount, 0)
-        self.assertGreater(high.amount, 0)
+        self.assertLess(low.amount, middle.amount)
+        self.assertLess(middle.amount, high.amount)
+
+    def test_a_number_with_two_values_has_two_effects(self):
+        rows = shop(120)
+        rows["quantity"] = [1, 5] * 60
+        rows["revenue"] = rows["quantity"] * 100.0
+        self.assertEqual([e.label for e in find(rows).drivers[0].effects], ["1", "5"])
 
     def test_names_and_ids_are_no_drivers(self):
         self.assertTrue({d.column for d in self.report.drivers} <= {"category", "quantity", "region", "month"})

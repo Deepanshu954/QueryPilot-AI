@@ -18,7 +18,7 @@ export function Drivers({ report }: { report: DriverReport }) {
               {d.effects.map((e) => (
                 <li key={e.label} className="effect">
                   <span className="effect-name">{e.label}</span>
-                  <span className="effect-track" data-below={e.amount < 0}><span style={{ width: `${(Math.abs(e.amount) / largest) * 100}%` }} /></span>
+                  <span className="effect-track" data-below={e.amount < 0}><span style={{ width: `${(Math.abs(e.amount) / largest) * 50}%` }} /></span>
                   <strong>{signed(e.amount)}</strong>
                 </li>
               ))}

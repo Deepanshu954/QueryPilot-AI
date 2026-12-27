@@ -31,7 +31,7 @@ export function StartPage({ databases, ideas, onAsk, onAddData, askBar }: Props)
     <div className="start">
       <div className="start-top">
         <h1>What do you want to know?</h1>
-        <AskBar ref={askBar} large onAsk={onAsk} placeholder={ideas[0] ? `For example: ${ideas[0].text}` : 'Ask in plain words'} />
+        <AskBar ref={askBar} large onAsk={onAsk} placeholder={ideas[0] ? `Try “${ideas[0].text}”` : 'Ask in plain words'} />
         <p className="start-about">
           {names.length > 0 && <span>You are asking <strong>{names.length > 3 ? `${names.length} databases` : names.join(', ')}</strong>. Nothing in there can be changed from here.</span>}
           <button type="button" className="link start-add" onClick={onAddData}><Plus size={15} /> Use my own data</button>

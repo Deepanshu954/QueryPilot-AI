@@ -6,13 +6,13 @@ const step = (station: Step['station'], at = 0): Step => ({ station, text: stati
 
 describe('the flight profile', () => {
   it('climbs from your words to the database and comes down to the answer', () => {
-    const { points } = layout(1000, 400);
+    const { points } = layout({ left: 20, top: 30, right: 980, bottom: 370 });
     const height = (id: string) => 400 - points[STOPS.findIndex((s) => s.id === id)][1];
     expect(height('words')).toBeLessThan(height('find_tables'));
     expect(height('find_tables')).toBeLessThan(height('write_sql'));
     expect(height('run_query')).toBe(Math.max(...points.map(([, y]) => 400 - y)));
     expect(height('summarise')).toBe(height('words'));
-    expect(points.every(([x, y]) => x >= 0 && x <= 1000 && y >= 0 && y <= 400)).toBe(true);
+    expect(points.every(([x, y]) => x >= 20 && x <= 980 && y >= 30 && y <= 370)).toBe(true);
   });
 
   it('is one smooth curve through all stops', () => {

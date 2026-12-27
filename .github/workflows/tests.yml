@@ -48,7 +48,7 @@ jobs:
       - run: pip install -r requirements.txt
       - run: npm ci
         working-directory: frontend
-      - run: npm test && npm run lint
+      - run: npm test && npm run typecheck && npm run lint
         working-directory: frontend
       - run: npx playwright install --with-deps chromium
         working-directory: frontend

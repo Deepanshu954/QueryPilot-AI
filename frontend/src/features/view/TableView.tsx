@@ -6,6 +6,7 @@ import { type Direction, filterRows, sortRows } from '../../domain/rows';
 
 const FIRST = 25;
 const MORE = 100;
+const LONG = 44; // letters; such a text may take several lines
 
 function Value({ value, column }: { value: Cell; column: Column }) {
   if (value === null) return <span className="nothing">empty</span>;
@@ -60,7 +61,7 @@ export function TableView({ columns, rows, about }: Props) {
             </tr>
           </thead>
           <tbody>
-            {list.slice(0, shown).map((row, i) => <tr key={i}>{row.map((value, k) => <td key={columns[k].name} data-kind={columns[k].kind}><Value value={value} column={columns[k]} /></td>)}</tr>)}
+            {list.slice(0, shown).map((row, i) => <tr key={i}>{row.map((value, k) => <td key={columns[k].name} data-kind={columns[k].kind} data-long={typeof value === 'string' && value.length > LONG}><Value value={value} column={columns[k]} /></td>)}</tr>)}
           </tbody>
         </table>
         {list.length === 0 && <p className="hint nothing-found">No row contains “{wanted}”.</p>}

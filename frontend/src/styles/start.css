@@ -1,12 +1,14 @@
 /* The start page: a sky, the question, and the way it takes above hills of real numbers. */
 
 .start { flex: 1; display: flex; flex-direction: column; min-height: 0; overflow: hidden auto; background: linear-gradient(var(--sky-high), var(--sky-low) 60%); }
-.start-top { flex: 1 0 auto; width: 100%; max-width: 56rem; margin: 0 auto; padding: clamp(1.75rem, 8vh, 5rem) clamp(1rem, 4vw, 2.5rem) 1.5rem; }
+.start-top { flex: 1 0 auto; width: 100%; max-width: 56rem; margin: 0 auto; padding: clamp(1.75rem, 8.5vh, 5.5rem) clamp(1rem, 4vw, 2.5rem) 1.5rem; }
 .start h1 { margin-bottom: 1.3rem; font-size: clamp(2rem, 1.2rem + 3vw, 3.1rem); line-height: 1.05; }
 
 .ask { display: flex; align-items: flex-end; gap: 0.5rem; padding: 0.5rem; border: 1px solid var(--line); border-radius: 18px; background: var(--paper); box-shadow: var(--lift); }
 .ask:focus-within { border-color: var(--route); }
 .ask textarea { flex: 1; min-width: 0; max-height: 11rem; padding: 0.55rem 0.8rem; border: 0; outline: 0; background: none; font-size: 1.0625rem; line-height: 1.45; resize: none; }
+/* One line, cut where the room ends. A second line of a hint would only be half visible. */
+.ask textarea::placeholder { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .ask-button { min-height: 2.75rem; padding-inline: 1.4rem; border-radius: 12px; font-size: 1rem; }
 .ask-large { padding: 0.6rem; border-radius: 22px; border-color: transparent; }
 .ask-large textarea { padding: 0.75rem 1rem; font-size: 1.2rem; }
@@ -18,7 +20,7 @@
 .start-add svg { color: var(--route); }
 
 .ideas { display: flex; flex-wrap: wrap; gap: 0.5rem; }
-.idea { display: inline-flex; align-items: center; gap: 0.55rem; min-height: 2.6rem; padding: 0.4rem 1.05rem 0.4rem 0.85rem; border-radius: 1.4rem; background: color-mix(in oklab, var(--paper) 78%, transparent); font-size: var(--small); transition: background 0.15s, box-shadow 0.15s; }
+.idea { display: inline-flex; align-items: center; gap: 0.55rem; min-height: 2.6rem; padding: 0.4rem 1.05rem 0.4rem 0.85rem; border-radius: 1.4rem; background: var(--chip); font-size: var(--small); transition: background 0.15s, box-shadow 0.15s; }
 .idea > svg { color: var(--series-1); }
 .idea:hover:not(:disabled) { background: var(--paper); box-shadow: inset 0 0 0 1.5px var(--route); }
 .idea:disabled { opacity: 0.55; }
@@ -41,22 +43,35 @@
 
 .leg { fill: none; stroke: var(--route); stroke-width: 3.5; stroke-linecap: round; }
 .leg-beside { stroke-width: 2.5; }
-.flight .leg { stroke-dasharray: 1; animation: draw 0.42s ease-out both; }
-.flight .leg:nth-child(2) { animation-delay: 0.18s; }
-.flight .leg:nth-child(3) { animation-delay: 0.36s; }
-.flight .leg:nth-child(4) { animation-delay: 0.54s; }
-.flight .leg:nth-child(5) { animation-delay: 0.72s; }
-.flight .leg:nth-child(6) { animation-delay: 0.9s; }
-.flight .leg:nth-child(7) { animation-delay: 0.3s; }
-.flight .leg:nth-child(8) { animation-delay: 0.5s; }
-@keyframes draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
 .stop circle { fill: var(--paper); stroke: var(--route); stroke-width: 3.5; }
-.flight .stop { animation: appear 0.3s ease-out both; }
 @keyframes appear { from { opacity: 0; } }
+
+/* The plane flies for 82 percent of the time and then rests. Each stop lights up when the plane comes by. */
+.plane { fill: var(--ink); stroke: var(--ground); stroke-width: 2; }
+.plane-around { animation: around linear infinite both; }
+@keyframes around {
+  0% { offset-distance: 0%; opacity: 0; }
+  2% { opacity: 1; }
+  80% { opacity: 1; }
+  82%, 100% { offset-distance: 100%; opacity: 0; }
+}
+.stop-light { animation: light linear infinite; }
+@keyframes light {
+  0% { r: 11px; fill: var(--route); }
+  9%, 100% { }
+}
+
+/* What goes in and what comes out, in real words. */
+.says { position: absolute; padding: 0.4rem 0.85rem; border-radius: 1rem; background: var(--paper); box-shadow: var(--lift); font-size: var(--small); line-height: 1.4; white-space: nowrap; }
+.says::before { content: ''; position: absolute; top: -7px; left: 17px; border: 7px solid transparent; border-top: 0; border-bottom-color: var(--paper); }
+.says-end::before { right: 17px; left: auto; }
+.says-start:hover { box-shadow: inset 0 0 0 1.5px var(--route), var(--lift); }
 .stop-name { fill: var(--ink); font: 600 15px var(--text); }
 .stop-about { fill: var(--soft); font: 400 14px var(--text); }
 
 @media (max-width: 699px) {
-  .landscape-caption { display: none; }
+  .start-top { padding-top: 1.75rem; }
+  .says { padding: 0.3rem 0.7rem; font-size: 0.875rem; }
+  .ask-large textarea { padding: 0.8rem; font-size: 1.0625rem; }
   .ask-large .ask-button { padding-inline: 1.2rem; }
 }

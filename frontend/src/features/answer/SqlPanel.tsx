@@ -20,6 +20,7 @@ export function SqlPanel({ answer, busy, onRun }: Props) {
   const [copied, setCopied] = useState(false);
   const changed = sql.trim() !== written.trim();
   const ran = answer.result !== undefined;
+  const plan = (answer.plan ?? '').split('\n').map((line) => line.replace(/^\s*(?:[-*•]|\d+[.)])\s*/, '').trim()).filter(Boolean);
 
   const copy = async () => {
     await navigator.clipboard.writeText(sql);
@@ -29,7 +30,7 @@ export function SqlPanel({ answer, busy, onRun }: Props) {
 
   return (
     <section className="sql" aria-label="SQL">
-      {answer.plan && <div className="sql-plan"><h3>The plan</h3><p>{answer.plan}</p></div>}
+      {plan.length > 0 && <div className="sql-plan"><h3>The plan of the AI</h3><ol>{plan.map((step) => <li key={step}>{step}</li>)}</ol></div>}
       <div className="sql-editor">
         <pre aria-hidden="true"><Coloured sql={sql} />{'\n'}</pre>
         <textarea aria-label="SQL of this answer. You can change it." value={sql} spellCheck={false} autoCapitalize="off" autoCorrect="off" onChange={(event) => setSql(event.target.value)} onKeyDown={(event) => (event.ctrlKey || event.metaKey) && event.key === 'Enter' && changed && !busy && onRun(sql)} />

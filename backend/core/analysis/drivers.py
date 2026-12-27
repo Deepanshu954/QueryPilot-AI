@@ -116,7 +116,7 @@ class DriverFinder:
 
     @staticmethod
     def _effects(column: pd.Series, contributions: np.ndarray) -> list[Effect]:
-        """For words, the effect of every value. For numbers, the lowest third against the highest."""
+        """For words, the effect of every value. For numbers, the effect of the lowest third, the middle and the highest third."""
         moved = pd.Series(contributions, index=column.index)
         if not pd.api.types.is_numeric_dtype(column) or pd.api.types.is_bool_dtype(column):
             by_value = moved.groupby(column.astype(str)).mean()
@@ -127,5 +127,6 @@ class DriverFinder:
             ends = [calendar.month_name[int(v)] if column.name == MONTH else amount(float(v)) for v in (part.min(), part.max())]
             return ends[0] if ends[0] == ends[1] else f"{ends[0]} to {ends[1]}"
 
-        low, high = column[column <= column.quantile(1 / 3)], column[column >= column.quantile(2 / 3)]
-        return [Effect(span(part), float(moved[part.index].mean())) for part in (low, high)]
+        first, last = column.quantile(1 / 3), column.quantile(2 / 3)
+        thirds = (column[column <= first], column[(column > first) & (column < last)], column[(column >= last) & (column > first)])
+        return [Effect(span(part), float(moved[part.index].mean())) for part in thirds if len(part) > 0]

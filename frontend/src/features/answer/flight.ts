@@ -11,19 +11,19 @@ export interface Stop {
   about: string;
   /** Where it stands, as a part of the width and of the height. */
   at: [number, number];
-  /** On which side its name has room. */
-  label: 'left' | 'above' | 'right' | 'below' | 'start' | 'end';
+  /** On which side its name has room: the way goes up on the left of the picture and down on the right. */
+  label: 'above' | 'above-left' | 'above-right' | 'below';
 }
 
 export const STOPS: Stop[] = [
-  { id: 'words', name: 'Your words', about: 'plain English', at: [0.035, 0.88], label: 'start' },
-  { id: 'find_tables', name: 'Tables', about: 'which ones could fit', at: [0.18, 0.5], label: 'left' },
-  { id: 'write_sql', name: 'SQL', about: 'written by the AI', at: [0.33, 0.21], label: 'left' },
-  { id: 'understand', name: 'Clear?', about: 'if not, it asks back', at: [0.36, 0.45], label: 'below' },
-  { id: 'check_sql', name: 'Check', about: 'may this run?', at: [0.5, 0.15], label: 'above' },
-  { id: 'run_query', name: 'Database', about: 'read, never changed', at: [0.655, 0.12], label: 'above' },
-  { id: 'analyse', name: 'Numbers', about: 'what stands out', at: [0.81, 0.38], label: 'right' },
-  { id: 'summarise', name: 'Answer', about: 'words and a chart', at: [0.965, 0.88], label: 'end' },
+  { id: 'words', name: 'Your words', about: 'plain English', at: [0, 1], label: 'below' },
+  { id: 'find_tables', name: 'Tables', about: 'which ones could fit', at: [0.165, 0.48], label: 'above-left' },
+  { id: 'write_sql', name: 'SQL', about: 'written by the AI', at: [0.33, 0.13], label: 'above-left' },
+  { id: 'understand', name: 'Clear?', about: 'if not, it asks back', at: [0.36, 0.43], label: 'below' },
+  { id: 'check_sql', name: 'Check', about: 'may this run?', at: [0.5, 0.04], label: 'above' },
+  { id: 'run_query', name: 'Database', about: 'read, never changed', at: [0.67, 0], label: 'above' },
+  { id: 'analyse', name: 'Numbers', about: 'what stands out', at: [0.84, 0.36], label: 'above-right' },
+  { id: 'summarise', name: 'Answer', about: 'words and a chart', at: [1, 1], label: 'below' },
 ];
 const MAIN: StopId[] = ['words', 'find_tables', 'write_sql', 'check_sql', 'run_query', 'analyse', 'summarise'];
 const BESIDE: StopId[] = ['find_tables', 'understand', 'check_sql']; // happens at the same time
@@ -75,8 +75,9 @@ export interface Flight {
   along: Partial<Record<StopId, number>>;
 }
 
-export function layout(width: number, height: number): Flight {
-  const points = STOPS.map(({ at }) => [round(at[0] * width), round(at[1] * height)] as XY);
+/** Lays the flight into a box. The points stay inside of its edges. */
+export function layout({ left = 0, top = 0, right, bottom }: { left?: number; top?: number; right: number; bottom: number }): Flight {
+  const points = STOPS.map(({ at }) => [round(left + at[0] * (right - left)), round(top + at[1] * (bottom - top))] as XY);
   const where = (ids: StopId[]) => ids.map((id) => points[STOPS.findIndex((s) => s.id === id)]);
   const legs = [MAIN, BESIDE].flatMap((ids) => curve(where(ids)).map((path, i) => ({ to: ids[i + 1], path })));
   const along = fractions(where(MAIN));

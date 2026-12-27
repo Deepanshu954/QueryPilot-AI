@@ -4,9 +4,10 @@ import { inWords } from '../../domain/numbers';
 import type { Result, View } from '../../domain/result';
 import { Bars } from './Bars';
 import { Numbers } from './Numbers';
+import { Panels } from './Panels';
 import { Shares } from './Shares';
 import { TableView } from './TableView';
-import { TimeChart } from './TimeChart';
+import { TimeChart } from './time/TimeChart';
 
 export interface ChartContext {
   result: Result;
@@ -46,7 +47,7 @@ const several = ({ result, view }: ChartContext) => view.y !== null && result.ro
 const forecast: ChartKind = {
   id: 'forecast',
   label: 'Forecast',
-  fit: ({ answer }) => (answer.forecast ? 20 : 0),
+  fit: ({ answer }) => (answer.forecast ? 40 : 0), // somebody asked for it, so it comes before everything else
   Draw({ answer, title }) {
     const { past, future, unit, metric } = answer.forecast!;
     const labels = [...past, ...future].map((p) => p.label);
@@ -63,6 +64,17 @@ const line: ChartKind = {
     const data = newest(props, MOST_POINTS);
     return <TimeChart title={props.title} {...data} marks={marksOf(props)} focus={props.focus} onPick={props.onPick} />;
   },
+};
+
+const panels: ChartKind = {
+  id: 'panels',
+  label: 'Side by side',
+  fit: (context) => {
+    const parts = context.view.split === null ? 0 : context.result.variety(context.view.split);
+    if (line.fit(context) === 0 || parts < 3) return 0;
+    return parts > 4 ? 25 : 9; // many lines on top of each other are hard to follow
+  },
+  Draw: (props) => <Panels title={props.title} data={newest(props, MOST_POINTS)} marks={marksOf(props)} onPick={props.onPick} />,
 };
 
 const bars: ChartKind = {
@@ -92,7 +104,7 @@ const shares: ChartKind = {
 const number: ChartKind = {
   id: 'number',
   label: 'Number',
-  fit: ({ result }) => (result.rows.length === 1 && result.ofKind('number').length > 0 && result.columns.length <= 6 ? 12 : 0),
+  fit: ({ result }) => (result.rows.length === 1 && result.ofKind('number').length > 0 && result.columns.length <= 6 ? 30 : 0), // a table with one row is no help
   Draw: ({ result }) => <Numbers result={result} />,
 };
 
@@ -104,7 +116,7 @@ const table: ChartKind = {
 };
 
 /** In the order in which they are offered. */
-export const KINDS: ChartKind[] = [forecast, line, bars, shares, number, table];
+export const KINDS: ChartKind[] = [forecast, line, panels, bars, shares, number, table];
 
 const HINT = 12; // what the AI would draw, as long as it fits
 

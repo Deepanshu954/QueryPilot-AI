@@ -10,7 +10,7 @@ h1, h2, h3 { font-family: var(--title); font-weight: 700; line-height: 1.15; let
 p { text-wrap: pretty; }
 ul, ol { padding: 0; list-style: none; }
 button, input, select, textarea { font: inherit; color: inherit; }
-button { border: 0; background: none; text-align: inherit; cursor: pointer; }
+button { padding: 0; border: 0; background: none; text-align: inherit; cursor: pointer; }
 button:disabled { cursor: not-allowed; }
 svg { display: block; flex-shrink: 0; }
 :focus-visible { outline: 3px solid var(--route); outline-offset: 2px; }

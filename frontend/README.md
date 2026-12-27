@@ -1,16 +1,38 @@
-# React + Vite
+# The page
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+React and TypeScript, built with Vite. The charts are drawn by the page itself, so there is no chart library.
 
-Currently, two official plugins are available:
+```bash
+npm install
+npm run dev        # http://localhost:5173, asks the server on port 8000
+npm test           # logic and components
+npm run typecheck
+npm run lint
+npm run test:e2e   # builds the page and tests it with the real server in a browser
+```
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+## Where things are
 
-## React Compiler
+| Folder | What is in it | May use |
+| --- | --- | --- |
+| `src/api` | the only code that talks to the server | – |
+| `src/domain` | rules without any React: numbers, results, conversations, SQL colours | types of `api` |
+| `src/ui` | small parts without a meaning of their own: window, choice, logo | – |
+| `src/features` | the visible page: `start`, `answer`, `view`, `data`, `shell` | all of the above |
+| `src/styles` | colours and sizes in `tokens.css`, then one file per feature | – |
+| `e2e` | tests in a real browser, with a stand-in for the AI | – |
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+## A new kind of chart
 
-## Expanding the ESLint configuration
+Every way to show a result is one entry in `src/features/view/kinds.tsx`:
 
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and [`typescript-eslint`](https://typescript-eslint.io) in your project.
+```tsx
+const funnel: ChartKind = {
+  id: 'funnel',
+  label: 'Funnel',
+  fit: ({ result }) => (result.rows.length < 6 ? 7 : 0), // how well it fits; 0 means not at all
+  Draw: ({ result }) => <Funnel rows={result.rows} />,
+};
+```
+
+Add it to `KINDS`. The buttons, the first choice and the suggestions of the AI work with it from then on.

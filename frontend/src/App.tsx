@@ -12,6 +12,7 @@ import { Sidebar } from './features/shell/Sidebar';
 import { useTheme } from './features/shell/useTheme';
 import { useWorkspace } from './features/shell/useWorkspace';
 import { AskBar, type AskBarHandle } from './features/start/AskBar';
+import { Horizon } from './features/start/Horizon';
 import { StartPage } from './features/start/StartPage';
 import { Logo } from './ui/Logo';
 
@@ -158,11 +159,11 @@ export default function App(given: Props) {
               {turns.map((turn, i) => (
                 <article key={turn.id} className="turn" ref={i === turns.length - 1 ? newest : undefined}>
                   <h2 className="question">{turn.question}</h2>
-                  <AnswerView turn={turn} tables={tables} api={api} busy={busy} onAsk={ask} onRunSql={runSql} onChange={(more) => dispatch({ type: 'update', id: turn.id, with: more })} />
+                  <AnswerView turn={turn} tables={tables} ideas={overview.ideas} api={api} busy={busy} onAsk={ask} onRunSql={runSql} onChange={(more) => dispatch({ type: 'update', id: turn.id, with: more })} />
                 </article>
               ))}
             </div>
-            <div className="ask-place"><AskBar ref={askBar} onAsk={ask} onStop={busy ? () => running.current?.abort() : undefined} last={last} placeholder="Ask something else, such as “and by month?”" /></div>
+            <div className="ask-place"><Horizon /><AskBar ref={askBar} onAsk={ask} onStop={busy ? () => running.current?.abort() : undefined} last={last} placeholder="Ask more: “and by month?”" /></div>
           </>
         )}
       </main>

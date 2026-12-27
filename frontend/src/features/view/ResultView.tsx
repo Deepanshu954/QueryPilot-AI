@@ -1,5 +1,5 @@
 import { X } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Answer, TableInfo } from '../../api/types';
 import { lookCloser } from '../../domain/closer';
 import { inWords, timeInWords } from '../../domain/numbers';
@@ -40,11 +40,17 @@ export function ResultView({ answer, tables, focus, busy, onAsk }: Props) {
   // A forecast that has just been made is what the user wants to see.
   const kind = kinds.find((k) => k.id === chosenKind) ?? best(context);
   const options = choices(result);
-  const isChart = ['line', 'bars', 'shares'].includes(kind.id);
+  const isChart = ['line', 'panels', 'bars', 'shares'].includes(kind.id);
   const change = (more: Partial<View>) => {
     setView({ ...view, ...more, ...(more.x !== undefined && more.x === view.split ? { split: null } : {}) });
     setPicked(null);
   };
+
+  // On a small screen, the questions about a bar could lie below the edge.
+  const closer = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (picked !== null) closer.current?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
+  }, [picked]);
 
   const inTime = result.column(view.x)?.kind === 'time';
   const { wholeMonths } = useMemo(() => result.chart(view), [result, view.x, view.y, view.split]); // eslint-disable-line react-hooks/exhaustive-deps -- a view with the same columns is the same view
@@ -67,7 +73,7 @@ export function ResultView({ answer, tables, focus, busy, onAsk }: Props) {
       <kind.Draw {...context} title={title} focus={focus} picked={picked} onPick={isChart && answer.sql ? (label) => setPicked(picked === label ? null : label) : undefined} />
 
       {picked !== null && (
-        <div className="closer" role="group" aria-label="Look closer">
+        <div className="closer" ref={closer} role="group" aria-label="Look closer">
           <strong>{inTime ? timeInWords(picked, wholeMonths) : picked}</strong>
           {lookCloser(view, picked, { inTime, wholeMonths }, tables).map((question) => <button key={question} type="button" className="idea" disabled={busy} onClick={() => onAsk(question)}>{question}</button>)}
           <button type="button" className="icon-button" aria-label="Never mind" onClick={() => setPicked(null)}><X size={17} /></button>

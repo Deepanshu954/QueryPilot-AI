@@ -20,6 +20,9 @@ __pycache__
 .agent_memory
 .ai
 backend/tests
+backend/evaluation
+docs
 frontend/e2e
-frontend/src/__tests__
+frontend/src/test
+frontend/src/**/*.test.*
 .session_secret

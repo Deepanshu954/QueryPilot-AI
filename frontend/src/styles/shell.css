@@ -9,7 +9,7 @@
 .sidebar { display: flex; flex-direction: column; gap: 1.1rem; min-height: 0; padding: 1.15rem 0.85rem 0.9rem; border-right: 1px solid var(--line); background: var(--paper); }
 .sidebar .brand { padding: 0.15rem 0.4rem; }
 .sidebar-close { display: none; margin-left: auto; }
-.sidebar-lists { flex: 1; min-height: 0; overflow-y: auto; display: grid; align-content: start; gap: 1.4rem; scrollbar-width: thin; }
+.sidebar-lists { flex: 1; min-height: 0; overflow-y: auto; display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 1.4rem; scrollbar-width: thin; }
 .sidebar h2 { padding: 0 0.55rem 0.3rem; font: 600 0.875rem var(--text); color: var(--soft); }
 .sidebar-foot { display: grid; gap: 0.5rem; }
 .sidebar-foot .segments { justify-self: start; }
@@ -17,8 +17,8 @@
 
 .side-row { display: flex; align-items: center; border-radius: var(--round-s); }
 .side-item { display: flex; align-items: center; gap: 0.45rem; flex: 1; min-width: 0; width: 100%; min-height: 2.3rem; padding: 0.35rem 0.55rem; border-radius: var(--round-s); font-size: var(--small); text-align: left; }
-.side-item:hover { background: var(--wash); }
-.side-item[aria-current] { background: var(--wash); font-weight: 600; }
+.side-row:hover, li > .side-item:hover, .side-add:hover, .sidebar-foot .side-item:hover { background: var(--wash); }
+.side-row:has([aria-current]), .side-item[aria-current] { background: var(--wash); font-weight: 600; }
 .side-item > svg { color: var(--soft); }
 .side-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .side-remove { width: 2rem; height: 2rem; opacity: 0; }

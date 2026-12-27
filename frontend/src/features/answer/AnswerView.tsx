@@ -1,7 +1,7 @@
 import { ChevronDown, Code, Download, RotateCcw, Telescope, TrendingUp } from 'lucide-react';
 import { useState } from 'react';
 import type { Api } from '../../api/api';
-import type { TableInfo } from '../../api/types';
+import type { Idea, TableInfo } from '../../api/types';
 import type { Turn } from '../../domain/conversations';
 import { toCsv } from '../../domain/csv';
 import { formatNumber, inWords } from '../../domain/numbers';
@@ -23,6 +23,8 @@ function save(name: string, text: string) {
 interface Props {
   turn: Turn;
   tables: TableInfo[];
+  /** Questions that always work, for an answer that leads nowhere. */
+  ideas: Idea[];
   api: Api;
   /** A question is running, maybe another one. */
   busy: boolean;
@@ -32,7 +34,7 @@ interface Props {
 }
 
 /** Everything about one question: the words, the picture, what stands out, and what can be done next. */
-export function AnswerView({ turn, tables, api, busy, onAsk, onRunSql, onChange }: Props) {
+export function AnswerView({ turn, tables, ideas, api, busy, onAsk, onRunSql, onChange }: Props) {
   const { answer, state, steps } = turn;
   const [focus, setFocus] = useState<string[]>([]);
   const [open, setOpen] = useState<'log' | 'sql' | null>(turn.own ? 'sql' : null);
@@ -41,6 +43,8 @@ export function AnswerView({ turn, tables, api, busy, onAsk, onRunSql, onChange 
   const { result, can } = answer;
   const totals = result && result.rows.length > 1 ? result.columns.filter((c) => c.total !== null).slice(0, 3) : [];
   const canRetry = state === 'stopped' || state === 'failed' || ['ai', 'timeout', 'connection'].includes(answer.problem ?? '');
+
+  const next = answer.next?.length ? answer.next : result || canRetry || turn.own ? [] : ideas.slice(0, 3);
 
   const calculate = async (what: 'forecast' | 'drivers') => {
     setWorking(what);
@@ -76,7 +80,7 @@ export function AnswerView({ turn, tables, api, busy, onAsk, onRunSql, onChange 
     <div className="answer">
       {state === 'running' ? <Progress steps={steps} /> : turn.seconds !== undefined && steps.length > 0 && (
         <button type="button" className="answered" aria-expanded={open === 'log'} onClick={() => setOpen(open === 'log' ? null : 'log')}>
-          <SmallFlight /> <span>{answer.problem ? 'It took' : 'Answered in'} {turn.seconds.toFixed(1)} seconds. <span className="link">See how</span></span>
+          <SmallFlight steps={steps} /> <span>{answer.problem ? 'It took' : 'Answered in'} {turn.seconds.toFixed(1)} seconds. <span className="link">See how</span></span>
         </button>
       )}
       {open === 'log' && turn.seconds !== undefined && <FlightLog steps={steps} seconds={turn.seconds} answer={answer} />}
@@ -92,7 +96,7 @@ export function AnswerView({ turn, tables, api, busy, onAsk, onRunSql, onChange 
         <div className="panel">
           <ResultView key={answer.forecast ? 'forecast' : 'plain'} answer={answer} tables={tables} focus={focus} busy={busy} onAsk={onAsk} />
           {(totals.length > 0 || answer.findings?.length || answer.forecast) && (
-            <aside className="beside">
+            <aside className="beside" data-only-totals={!answer.findings?.length && !answer.forecast}>
               {answer.forecast && (
                 <dl className="total total-forecast">
                   <dt>Expected for the {answer.forecast.horizon}</dt>
@@ -122,10 +126,10 @@ export function AnswerView({ turn, tables, api, busy, onAsk, onRunSql, onChange 
       )}
       {open === 'sql' && answer.sql && <SqlPanel key={answer.sql} answer={answer} busy={busy} onRun={(sql) => onRunSql(sql, answer.database ?? null)} />}
 
-      {state !== 'running' && answer.next && answer.next.length > 0 && (
+      {state !== 'running' && next.length > 0 && (
         <div className="next" role="group" aria-label="Ask next">
           <span className="hint">Ask next</span>
-          {answer.next.map((idea) => <IdeaButton key={idea.text} idea={idea} onAsk={onAsk} disabled={busy} />)}
+          {next.map((idea) => <IdeaButton key={idea.text} idea={idea} onAsk={onAsk} disabled={busy} />)}
         </div>
       )}
     </div>

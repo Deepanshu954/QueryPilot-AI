@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import { formatNumber } from '../../domain/numbers';
 import type { ChartData } from '../../domain/result';
+import { seriesColor } from './colors';
+import { Legend } from './Legend';
 
 const FIRST = 12;
-const SERIES = (i: number) => `var(--series-${(i % 6) + 1})`;
 
 interface Props {
   data: ChartData;
@@ -14,6 +15,9 @@ interface Props {
 /** One row per name, the largest first. Every row can be chosen to look closer. */
 export function Bars({ data: { labels, lines, unit, addsUp }, onPick, picked }: Props) {
   const [all, setAll] = useState(false);
+  const [over, setOver] = useState<string | null>(null);
+  const [chosen, setChosen] = useState<string | null>(null);
+  const loud = over ?? chosen;
   const total = (i: number) => lines.reduce((sum, l) => sum + (l.values[i] ?? 0), 0);
   const order = labels.map((_, i) => i).sort((a, b) => total(b) - total(a));
   const shown = all ? order : order.slice(0, FIRST);
@@ -26,7 +30,7 @@ export function Bars({ data: { labels, lines, unit, addsUp }, onPick, picked }: 
 
   return (
     <figure className="chart">
-      {lines.length > 1 && <ul className="legend">{lines.map((l, i) => <li key={l.name}><span className="key" style={{ background: SERIES(i) }} />{l.name}</li>)}</ul>}
+      {lines.length > 1 && <Legend names={lines.map((l) => l.name)} chosen={chosen} onOver={setOver} onChoose={setChosen} />}
       <ol className="bars" data-grouped={lines.length > 1}>
         {shown.map((i) => (
           <li key={labels[i]}>
@@ -37,8 +41,8 @@ export function Bars({ data: { labels, lines, unit, addsUp }, onPick, picked }: 
                   const v = l.values[i];
                   if (v === null) return null;
                   return (
-                    <span key={l.name} className="bar-track">
-                      <span className="bar" data-below={v < 0} style={{ marginLeft: `${((Math.min(v, 0) - low) / span) * 82}%`, width: `max(2px, ${(Math.abs(v) / span) * 82}%)`, background: SERIES(s) }} />
+                    <span key={l.name} className="bar-track" data-quiet={loud !== null && loud !== l.name}>
+                      <span className="bar" data-below={v < 0} style={{ marginLeft: `${((Math.min(v, 0) - low) / span) * 82}%`, width: `max(2px, ${(Math.abs(v) / span) * 82}%)`, background: seriesColor(s) }} />
                       <span className="bar-value">
                         {lines.length > 1 && <span className="unseen">{l.name}: </span>}
                         <strong title={formatNumber(v, { unit })}>{formatNumber(v, { short, unit })}</strong>
