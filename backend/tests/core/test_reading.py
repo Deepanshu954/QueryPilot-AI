@@ -49,6 +49,17 @@ class TestSeries(unittest.TestCase):
         series = Reading(pd.DataFrame({"region": ["North", "South"], "revenue": [2.0, None]})).series()
         self.assertEqual((series.labels, list(series.values)), (["North"], [2.0]))
 
+    def test_every_value_has_a_name_when_its_words_are_unique(self):
+        def names(**columns):
+            return Reading(pd.DataFrame(columns)).series().names
+
+        self.assertEqual(names(month=["2026-01", "2026-02"], n=[1, 2]), ["January 2026", "February 2026"])
+        self.assertEqual(names(region=["North", "South"], n=[1, 2]), ["North", "South"])
+        self.assertEqual(names(month=["2026-01", "2026-01"], region=["North", "South"], n=[1, 2]), ["North in January 2026", "South in January 2026"])
+        self.assertEqual(names(kind=["a", "a"], region=["North", "South"], n=[1, 2]), ["a, North", "a, South"])
+        self.assertIsNone(names(day=["2026-01-01"] * 2, region=["North", "North"], n=[1, 2]))  # single records have no names
+        self.assertIsNone(names(id=[7, 8], n=[1, 2]))
+
     def test_without_a_number_there_is_none(self):
         self.assertIsNone(Reading(pd.DataFrame({"region": ["North"]})).series())
 

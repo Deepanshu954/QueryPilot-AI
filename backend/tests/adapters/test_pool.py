@@ -1,9 +1,11 @@
 """Databases that stay open between questions, and the one everybody starts with."""
 
+import json
 import sqlite3
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from unittest.mock import patch
 
 from backend.adapters.databases.connector import Connector
@@ -29,6 +31,15 @@ class TestDemoShop(unittest.TestCase):
         demo = DemoShop(Connector()).open()
         self.addCleanup(demo.close)
         self.assertTrue(all(t.about and all(c.about for c in t.columns) for t in demo.tables.values()))
+
+    def test_the_hills_on_the_start_page_are_its_real_revenue(self):
+        hills = json.loads((Path(__file__).resolve().parents[3] / "frontend/src/features/start/hills.json").read_text())
+        demo = DemoShop(Connector()).open()
+        self.addCleanup(demo.close)
+        rows = demo.run("SELECT region, strftime('%Y-%m', date) AS month, SUM(revenue) AS revenue FROM sales WHERE date < '2026-06' GROUP BY region, month").rows
+        for region, values in hills["regions"].items():
+            real = rows[rows["region"] == region].set_index("month")["revenue"]
+            self.assertEqual(values, [int(real.get(month, 0)) for month in hills["months"]], region)
 
     def test_many_first_visitors_at_once_all_get_a_complete_shop(self):
         def count(_):

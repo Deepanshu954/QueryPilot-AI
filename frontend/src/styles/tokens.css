@@ -1,0 +1,57 @@
+/*
+ * One look for the whole page. Each value: by day, then by night.
+ *
+ * Magenta is the route. Pilots know it from their displays: it is the line to follow. Here it marks the way of a
+ * question, and the button that starts it. Blue is data. Green, amber and red are verdicts, and always come with a word.
+ */
+:root {
+  color-scheme: light dark;
+
+  --ink: light-dark(#141a3c, #eef2ff);
+  --soft: light-dark(#4f5979, #abb6da);
+  --line: light-dark(#d5dfee, #2d3869);
+  --strong: light-dark(#8c97b6, #6272a8);
+  --ground: light-dark(#f3f7fd, #0f1535);
+  --paper: light-dark(#ffffff, #171e45);
+  --wash: light-dark(#e6eefa, #232d5e);
+
+  --route: light-dark(#cf1578, #ff62ae);
+  --route-deep: light-dark(#ae0b61, #ff8cc4);
+  --on-route: light-dark(#ffffff, #2a0418);
+  --route-wash: light-dark(#fde8f2, #3d1f4c);
+
+  --sky-high: light-dark(#c9dff8, #090e27);
+  --sky-low: light-dark(#f3f7fd, #1e2960);
+  --hill-1: light-dark(#bfd2ee, #2b3975);
+  --hill-2: light-dark(#97b4e1, #22306a);
+  --hill-3: light-dark(#6b8fcf, #1a2657);
+  --hill-4: light-dark(#3d63ae, #121b42);
+
+  --ok: light-dark(#0b6b3d, #7fe0a8);
+  --ok-wash: light-dark(#dcf3e6, #16382f);
+  --mid: light-dark(#875100, #ffcf78);
+  --mid-wash: light-dark(#fdeccb, #3d3220);
+  --bad: light-dark(#b3202f, #ffa0a4);
+  --bad-wash: light-dark(#fde5e6, #43223b);
+  --caution: light-dark(#d98200, #ffb53d); /* marks in a chart, never text */
+
+  /* For charts, in this order. Checked for colour blindness and contrast on both backgrounds. */
+  --series-1: light-dark(#2563d9, #4f86f0);
+  --series-2: light-dark(#e0662c, #e8743a);
+  --series-3: light-dark(#0f9d8a, #17a894);
+  --series-4: light-dark(#c08400, #c98d12);
+  --series-5: light-dark(#8a4fd6, #a274ea);
+  --series-6: light-dark(#3f8f3a, #5aa24a);
+
+  --text: 'Atkinson Hyperlegible Next Variable', 'Segoe UI', system-ui, sans-serif;
+  --title: 'Gabarito Variable', var(--text);
+  --mono: 'Atkinson Hyperlegible Mono Variable', ui-monospace, Menlo, Consolas, monospace;
+
+  --small: 0.9375rem;
+  --round-s: 9px;
+  --round-m: 13px;
+  --round-l: 20px;
+  --lift: 0 1px 2px light-dark(rgb(20 26 60 / 0.1), rgb(0 0 0 / 0.4)), 0 20px 44px -24px light-dark(rgb(20 26 60 / 0.42), rgb(0 0 0 / 0.8));
+}
+:root[data-theme='light'] { color-scheme: light; }
+:root[data-theme='dark'] { color-scheme: dark; }

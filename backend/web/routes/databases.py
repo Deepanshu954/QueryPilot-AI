@@ -37,8 +37,8 @@ def _describe(source: DataSource, workspace: Workspace) -> dict:
     tables = [source.tables[name] for name in sorted(source.tables)]
     with_columns = sum(len(t.columns) for t in tables) <= COLUMNS_IN_THE_LIST
     listed = [{"name": t.name, "about": t.about, "columns": [asdict(c) for c in t.columns] if with_columns else []} for t in tables]
-    missing = workspace.file_of(source.name) if source.missing_file else None
-    return {"name": source.name, "kind": source.kind, "own": workspace.is_own(source.name), "problem": source.problem, "missing_file": missing, "tables": listed}
+    file = {"mark": workspace.file_of(source.name), "missing": source.missing_file} if workspace.file_of(source.name) else None
+    return {"name": source.name, "kind": source.kind, "own": workspace.is_own(source.name), "problem": source.problem, "file": file, "tables": listed}
 
 
 @router.get("")

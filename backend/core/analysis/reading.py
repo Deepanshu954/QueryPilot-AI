@@ -11,6 +11,7 @@ import numpy as np
 import pandas as pd
 
 from ..cells import column_cells
+from ..words import time_in_words
 
 ID_WORDS = {"id", "ids", "uuid", "guid", "key", "code", "zip", "postcode", "no", "nr", "num"}
 TIME_WORDS = {"date", "datetime", "timestamp", "time", "day", "week", "month", "quarter", "year", "period", "at"}
@@ -49,17 +50,20 @@ class Series:
     """The number that matters, with a label for each value."""
 
     name: str
-    labels: list[str]
+    labels: list[str]  # what stands below each value in a chart
     values: np.ndarray
     in_time: bool  # one value per point in time, in order
-    whole_months: bool = False
+    names: Optional[list[str]] = None  # each value in words, when the words are unique: “Europe in March 2026”
     unit: Optional[str] = None
 
     def __len__(self) -> int:
         return len(self.values)
 
     def only(self, keep: np.ndarray) -> Series:
-        return Series(self.name, [label for label, k in zip(self.labels, keep) if k], self.values[keep], self.in_time, self.whole_months, self.unit)
+        def chosen(words: Optional[list[str]]) -> Optional[list[str]]:
+            return [word for word, k in zip(words, keep) if k] if words else words
+
+        return Series(self.name, chosen(self.labels) or [], self.values[keep], self.in_time, chosen(self.names), self.unit)
 
 
 class Reading:
@@ -108,12 +112,22 @@ class Reading:
         """The number that matters: in the order of time if there is one value per point in time."""
         if self.metric is None:
             return None
-        rows, in_time, whole_months = self.rows, False, False
+        rows, in_time = self.rows, False
         if self.times is not None and not self.times.duplicated().any():
             rows, in_time = rows.loc[self.times.sort_values().index], True
-            steps = self.times.sort_values().diff().dropna().dt.days
-            whole_months = bool((self.times.dt.day == 1).all() and len(steps) and steps.min() >= 28)
         label = self.time or next((n for n in rows.columns if n not in self.numbers), None)
         labels = [str(v) for v in column_cells(rows[label])] if label else [str(i + 1) for i in range(len(rows))]
         values = rows[self.metric].astype(float).to_numpy()
-        return Series(self.metric, labels, values, in_time, whole_months, unit).only(~np.isnan(values))
+        return Series(self.metric, labels, values, in_time, self._names(rows), unit).only(~np.isnan(values))
+
+    def _names(self, rows: pd.DataFrame) -> Optional[list[str]]:
+        """What each row speaks of, in words. Rows that cannot be told apart have no names."""
+        words = [n for n in rows.columns if n not in (self.time, *self.numbers) and not is_id(n)]
+        groups = [", ".join(str(v) for v in row) for row in zip(*(column_cells(rows[n]) for n in words))] if words else None
+        when = None
+        if self.time:
+            points = self.times.dropna().drop_duplicates().sort_values()
+            whole_months = bool((points.dt.day == 1).all() and len(points) > 1 and points.diff().dt.days.min() >= 28)
+            when = [time_in_words(str(v), whole_months) for v in column_cells(rows[self.time])]
+        names = [f"{group} in {time}" for group, time in zip(groups, when)] if groups and when else groups or when
+        return names if names and len(set(names)) == len(names) else None

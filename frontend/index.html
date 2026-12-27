@@ -2,12 +2,21 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>QueryPilot AI</title>
+    <meta name="description" content="Ask your data in plain words. An AI writes the SQL, the program checks it and runs it read-only, and you get an answer, a chart, and what stands out." />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>QueryPilot AI — Decision Intelligence</title>
+    <script>
+      // Before the first paint, so the page never flashes in the wrong colours.
+      try {
+        const theme = localStorage.getItem('querypilot.theme');
+        if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme;
+      } catch {}
+    </script>
   </head>
   <body>
     <div id="root"></div>
-    <script type="module" src="/src/main.jsx"></script>
+    <noscript>QueryPilot needs JavaScript.</noscript>
+    <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

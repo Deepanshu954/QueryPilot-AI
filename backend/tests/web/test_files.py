@@ -112,11 +112,11 @@ class TestUpload(ApiTest):
         self.start()
         guest = self.far(cookies=guest.cookies)
         lost = guest.get("/api/databases").json()["databases"][1]
-        self.assertEqual((lost["name"], lost["missing_file"]), ("Cities", file))
+        self.assertEqual((lost["name"], lost["file"]), ("Cities", {"mark": file, "missing": True}))
         reply = guest.post("/api/questions", json={"question": "How many cities?"})
         self.assertEqual((reply.status_code, reply.json()["missing_files"]), (410, [file]))
         self.assertEqual(self.upload(guest).json()["file"], file)  # the page sends it again, and nothing else changes
-        self.assertEqual([(d["name"], d["missing_file"]) for d in guest.get("/api/databases").json()["databases"]], [("Demo shop", None), ("Cities", None)])
+        self.assertEqual([(d["name"], d["file"]) for d in guest.get("/api/databases").json()["databases"]], [("Demo shop", None), ("Cities", {"mark": file, "missing": False})])
 
     def test_two_files_with_one_name(self):
         guest = self.far()

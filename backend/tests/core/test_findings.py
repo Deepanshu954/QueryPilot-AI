@@ -38,6 +38,16 @@ class TestUnusualValues(unittest.TestCase):
     def test_a_handful_of_groups_is_a_comparison_and_not_an_accident(self):
         self.assertEqual(Findings().look(Reading(pd.DataFrame({"region": list("abcd"), "revenue": [1.0, 1.1, 0.9, 50.0]}))), [])
 
+    def test_one_group_in_one_month_is_named(self):
+        rows = pd.DataFrame([(str(m)[:7], region, 100.0 + i % 5) for i, m in enumerate(pd.date_range("2024-01-01", periods=12, freq="MS")) for region in ("North", "South")], columns=["month", "region", "revenue"])
+        rows.loc[5, "revenue"] = 900.0
+        found = Findings().look(Reading(rows))
+        self.assertEqual([(f.title, f.points) for f in found], [("South in March 2024 stands out", ["2024-03"])])
+
+    def test_one_of_many_groups_is_named(self):
+        rows = pd.DataFrame({"city": [f"City {i}" for i in range(9)] + ["Pune"], "visitors": [10.0, 11, 9, 10, 12, 11, 10, 9, 10, 95]})
+        self.assertEqual([(f.title, f.points) for f in Findings().look(Reading(rows))], [("Pune stands out", ["Pune"])])
+
     def test_many_unusual_records_are_counted_and_not_listed(self):
         rows = pd.DataFrame({"date": [f"2026-01-{1 + i // 4:02}" for i in range(100)], "revenue": [10.0 + i % 5 for i in range(90)] + [500.0 + i for i in range(10)]})
         found = Findings().look(Reading(rows))

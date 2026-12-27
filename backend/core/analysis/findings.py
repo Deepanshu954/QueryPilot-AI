@@ -9,7 +9,7 @@ from typing import Optional, Sequence
 
 import numpy as np
 
-from ..words import about, amount, listed, time_in_words
+from ..words import about, amount, listed
 from .reading import Reading, Series
 
 
@@ -28,10 +28,6 @@ class Detector(ABC):
 
     @abstractmethod
     def look(self, series: Series) -> Optional[Finding]: ...
-
-
-def _label(series: Series, label: str) -> str:
-    return time_in_words(label, series.whole_months) if series.in_time else label
 
 
 def _name(series: Series) -> str:
@@ -80,15 +76,15 @@ class UnusualValues(Detector):
         where = f"the usual range of about {about(usual.low, unit)} to {about(usual.high, unit)}"
         if usual.centre is not None:
             where = f"the rest. Most values are {amount(usual.centre, unit)}"
-        if len(strange) == 1 and series.in_time:
+        if strange.names and len(strange) == 1:
             side = "above" if strange.values[0] > usual.high else "below"
-            return Finding("unusual", f"{_label(series, strange.labels[0])} stands out", f"{amount(strange.values[0], unit)} is far {side} {where}.", strange.labels)
-        if len(strange) <= self.NAMED and series.in_time:
-            names = listed([_label(series, label) for label in strange.labels])
-            return Finding("unusual", f"{len(strange)} values stand out", f"{names} are far from {where}.", strange.labels)
+            return Finding("unusual", f"{strange.names[0]} stands out", f"{amount(strange.values[0], unit)} is far {side} {where}.", strange.labels)
+        if strange.names and len(strange) <= self.NAMED:
+            return Finding("unusual", f"{len(strange)} values stand out", f"{listed(strange.names)} are far from {where}.", strange.labels)
         extreme = "highest" if (strange.values > usual.high).any() else "lowest"
         value = strange.values.max() if extreme == "highest" else strange.values.min()
-        return Finding("unusual", f"{len(strange):,} of {len(series):,} rows are unusual", f"They are far from {where}. The {extreme} is {amount(value, unit)}.")
+        verb, who = ("is", "It is") if len(strange) == 1 else ("are", "They are")
+        return Finding("unusual", f"{len(strange):,} of {len(series):,} rows {verb} unusual", f"{who} far from {where}. The {extreme} is {amount(value, unit)}.")
 
 
 # ============================================================
@@ -150,7 +146,7 @@ class LevelShift(Detector):
         if found is None or not found.is_step:
             return None
         since, word = found.usual.labels[found.step], "higher" if found.after > found.before else "lower"
-        return Finding("shift", f"{_name(series)} is {word} since {_label(series, since)}", f"{about(found.after, series.unit)} on average from then on, {about(found.before, series.unit)} before.", [since])
+        return Finding("shift", f"{_name(series)} is {word} since {found.usual.names[found.step]}", f"{about(found.after, series.unit)} on average from then on, {about(found.before, series.unit)} before.", [since])
 
 
 class Trend(Detector):
@@ -158,11 +154,11 @@ class Trend(Detector):
         found = Development.of(series) if series.in_time else None
         if found is None or not found.is_trend:
             return None
-        first, last = found.usual.labels[0], found.usual.labels[-1]
+        first, last = found.usual.names[0], found.usual.names[-1]
         start, end = found.start, found.start + found.slope * (len(found.usual) - 1)
         change = f", {'up' if end > start else 'down'} {abs(end - start) / start:.0%}" if min(start, end) > 0 else ""
-        text = f"From about {about(start, series.unit)} in {_label(series, first)} to {about(end, series.unit)} in {_label(series, last)}{change}."
-        return Finding("trend", f"{_name(series)} is {'rising' if end > start else 'falling'}", text, [first, last])
+        text = f"From about {about(start, series.unit)} in {first} to {about(end, series.unit)} in {last}{change}."
+        return Finding("trend", f"{_name(series)} is {'rising' if end > start else 'falling'}", text, [found.usual.labels[0], found.usual.labels[-1]])
 
 
 # ============================================================

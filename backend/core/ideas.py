@@ -70,7 +70,7 @@ class _Facts:
 
 
 class QuestionIdeas:
-    def starters(self, sources: Sequence[DataSource], count: int = 6) -> list[Idea]:
+    def starters(self, sources: Sequence[DataSource], count: int = 5) -> list[Idea]:
         """For the start page. The newest database comes first, and every one gets a turn."""
         lists = [list(self._about(source)) for source in reversed(sources)]
         longest = max((len(ideas) for ideas in lists), default=0)

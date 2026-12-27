@@ -1,0 +1,41 @@
+/* Windows above the page: adding data, and looking inside. */
+
+.dialog { width: min(35rem, calc(100vw - 2rem)); max-height: calc(100dvh - 2rem); margin: auto; padding: 0; border: 0; border-radius: var(--round-l); background: var(--paper); color: var(--ink); box-shadow: var(--lift); }
+.dialog-wide { width: min(68rem, calc(100vw - 2rem)); }
+.dialog::backdrop { background: rgb(9 14 39 / 0.5); }
+.dialog[open] { animation: rise 0.18s ease-out; }
+@keyframes rise { from { opacity: 0; translate: 0 12px; } }
+.dialog-box { display: grid; gap: 1.1rem; padding: 1.4rem 1.5rem 1.5rem; }
+.dialog-head { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+.dialog-head h2 { font-size: 1.45rem; }
+.dialog-foot { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.5rem; }
+
+.drop { position: relative; display: grid; justify-items: center; gap: 0.45rem; padding: 2.4rem 1.25rem; border: 2px dashed var(--strong); border-radius: var(--round-l); text-align: center; cursor: pointer; transition: border-color 0.15s, background 0.15s; }
+.drop > svg { color: var(--route); }
+.drop:hover, .drop[data-over='true'], .drop:has(:focus-visible) { border-color: var(--route); background: var(--route-wash); }
+
+.form { display: grid; gap: 1.1rem; }
+.kinds { display: flex; flex-wrap: wrap; gap: 0.45rem; }
+.fields { display: grid; grid-template-columns: repeat(6, 1fr); gap: 0.9rem; }
+.fields .field { grid-column: span 3; }
+.fields .field[data-field='host'] { grid-column: span 4; }
+.fields .field[data-field='port'] { grid-column: span 2; }
+.fields .field[data-field='database'], .fields .field[data-field='file'], .fields .field[data-field='address'] { grid-column: 1 / -1; }
+.form > .link { justify-self: start; }
+
+.look { display: grid; grid-template-columns: 11rem minmax(0, 1fr); gap: 1.5rem; }
+.look-tables { max-height: 32rem; overflow-y: auto; scrollbar-width: thin; }
+.look-rows { display: grid; align-content: start; gap: 0.8rem; min-width: 0; min-height: 20rem; }
+.look-rows h3 { font-size: 1.15rem; }
+.look-rows .idea { background: var(--wash); }
+.columns-about summary { cursor: pointer; font-weight: 600; }
+.columns-about dl { display: grid; gap: 0.3rem; margin-top: 0.6rem; font-size: var(--small); }
+.columns-about div { display: grid; grid-template-columns: 9rem 1fr; gap: 1rem; }
+.columns-about dt { font-family: var(--mono); }
+
+@media (max-width: 699px) {
+  .look { grid-template-columns: minmax(0, 1fr); }
+  .look-tables { display: flex; gap: 0.3rem; overflow-x: auto; }
+  .look-tables .side-item { white-space: nowrap; }
+  .columns-about div { grid-template-columns: 1fr; gap: 0; }
+}
