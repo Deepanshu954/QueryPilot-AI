@@ -156,6 +156,7 @@ export default function App(given: Props) {
         ) : (
           <>
             <div className="turns-area">
+              <h1 className="unseen">Questions and answers</h1>
               {turns.map((turn, i) => (
                 <article key={turn.id} className="turn" ref={i === turns.length - 1 ? newest : undefined}>
                   <h2 className="question">{turn.question}</h2>

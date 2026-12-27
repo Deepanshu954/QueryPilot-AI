@@ -1,53 +1,52 @@
 # QueryPilot AI
 
-Ask a database questions in plain words. An AI writes the SQL, the program checks it and runs it read-only, and you get an answer with the numbers behind it, charts, unusual values, a forecast and the likely drivers.
+Ask a database in plain words. An AI writes the SQL, the program checks it and runs it read-only, and you get an answer: in words, as a chart you can play with, and with what stands out.
 
-![An answer with a summary, totals, the table and the query](docs/answer.webp)
+![The start page: a question field above hills made of the shop's real revenue, and the way a question takes](docs/start.webp)
 
-![Charts beside the conversation, in the light theme](docs/charts.webp)
+**[Try it](https://querypilot-ai-bice.vercel.app)** with the demo shop or a CSV file of your own. No account is needed.
 
 ## What it does
 
-- **From words to SQL.** Google Gemini writes the query for PostgreSQL, MySQL or SQLite. When a model is busy or out of quota, other Gemini models and then Groq (Llama 3.3 70B) step in. A vague question gets complete suggestions to choose from, and a follow-up such as "and by month?" is read together with the question before.
-- **Two locks on your data.** `sqlglot` takes every statement apart: only a single reading statement on known tables passes, and functions that wait, count up or reach files are refused. In addition, every connection is opened read-only, with 15 seconds per query and at most 1,000 rows on the page.
-- **Mistakes are corrected.** An error from the database goes back to the AI, up to three tries in all.
-- **Numbers that are calculated, not guessed.** Outliers, level shifts and trends come from plain statistics. Forecasts cover about the next 30 days with Prophet, exponential smoothing or a straight line, and a range that should hold in 80% of the cases. XGBoost and SHAP show which columns go together with a number, if there are at least 30 rows and the model really explains something.
-- **Several databases at once.** Each visitor has their own list. The AI names the database it wants, and one query uses one database. Snowflake, BigQuery and SQL Server need an extra driver and have not been tested. There, only the first lock applies, so use an account that may only read.
-- **Live progress.** The page shows every step while it happens. If the connection breaks, it picks up the same question again, and the AI is not paid twice.
+| | |
+| --- | --- |
+| **Answers in words, charts and tables** | Switch the chart, change its columns, click a bar to look closer, sort and search the rows |
+| **Shows how it found the answer** | What was calculated in one sentence, the SQL, and every step with its time |
+| **Never changes your data** | Two locks: every query is taken apart and checked, and every connection can only read |
+| **Notices things** | Unusual values, new levels and trends, from statistics and not from the AI |
+| **Looks ahead** | A forecast with a likely range, and the columns that go together with a number |
+| **Lets you take over** | Change the SQL and run it again, without the AI |
+| **Knows your data** | PostgreSQL, MySQL, SQLite, or a CSV file you drop on the page. Only you can see it |
+| **Asks back** | A vague question gets complete suggestions, and "and by month?" is understood |
+
+![An answer with a chart, the total, and what stands out](docs/answer.webp)
+
+<sub>The words in this picture come from the stand-in for the AI that the tests use. The numbers are the demo shop's.</sub>
 
 ## How it works
 
 ```mermaid
-graph TD
-    User((You)) --> Page["Page (React, Vite)"]
-    Page -->|"POST /api/chat/stream"| API["Server (FastAPI)"]
-    API --> A["1. clarify"]
-    A -->|"greeting, off topic, or too vague"| Page
-    A --> B["2. schema"]
-    B --> C["3. plan_and_sql (Gemini or Groq)"]
-    C --> D{"4. sql_guard"}
-    D -->|"wrong, up to 3 tries"| C
-    D -->|"would change data"| H
-    D --> E["5. execute"]
-    E <-->|"read-only"| DB[("PostgreSQL, MySQL, SQLite")]
-    E -->|"error, up to 3 tries"| C
-    E --> G["6. post_analysis: findings, charts, forecast"]
-    G --> H["7. synthesize"]
-    H --> Page
-    Page -->|"on request"| ML["/api/forecast, /api/explain"]
+flowchart LR
+    you(["Your question"]) --> tables["Find the<br/>tables"] --> both
+    subgraph both["at the same time"]
+        direction TB
+        clear["<b>AI:</b> is it clear?"]
+        write["<b>AI:</b> write the SQL"]
+    end
+    both --> check["Check<br/>the SQL"]
+    check -- "wrong: once more" --> both
+    check --> run["Ask the<br/>database,<br/>read-only"]
+    run --> analyse["Statistics:<br/>what<br/>stands out"]
+    analyse --> words["<b>AI:</b> say it<br/>in words"]
+    words --> answer(["Answer"])
 ```
 
-| File | Its job |
-| --- | --- |
-| `backend/agent_graph.py` | The seven stations and the prompts |
-| `backend/sql_guard.py`, `backend/database.py` | The two locks: checking the text, and read-only connections with limits |
-| `backend/data_sources.py`, `backend/vector_store.py` | Connected databases, and what the AI is told about them |
-| `backend/analysis.py`, `backend/periods.py`, `backend/columns.py` | Findings, forecasts and drivers, unfinished months, and what may be added up |
-| `backend/ai.py` | Gemini and Groq, with retries |
-| `backend/access.py`, `backend/jobs.py`, `backend/main.py` | Visitors, running questions, the API |
-| `frontend/src` | The page |
+Every result is shown as soon as it exists. The table is there after one reply of the AI, and everything after two.
 
-The AI sees the names of tables and columns, and up to 20 rows of a result to write the summary. With more than 30 tables, ChromaDB picks the ones closest to the question.
+The program has four layers with arrows in one direction only: `web` uses `services`, `services` uses `core`, and `adapters` speak to databases and AI models for the core. A new kind of database, SQL rule, finding, forecast or chart is one new class.
+
+- **[High-level design](docs/HLD.md)**: requirements, building blocks, data, safety, failures, growth, and why it is built this way
+- **[Low-level design](docs/LLD.md)**: classes, SOLID, patterns, and how to add something
 
 ## Run it on your computer
 
@@ -57,7 +56,7 @@ You need Python 3.12 or newer, Node.js 22 or newer, and a [Gemini key](https://a
 cp .env.example .env
 ```
 
-Put your key into `.env`. Nothing else is needed: without a database of your own, you start with a demo shop.
+Put your key into `.env`. Nothing else is needed: without a database of your own, you start with the demo shop.
 
 ```bash
 python -m venv .venv
@@ -74,7 +73,7 @@ npm ci
 npm run dev
 ```
 
-Open <http://localhost:5173>. With **Add Connection**, you connect your own database. An account that may only read is the best choice.
+Open <http://localhost:5173>. Under **Add data**, you connect a database or drop a file. An account that may only read is the best choice.
 
 To try it with 128,000 sales in your own database, put its address into `.env` and run the line below. It never touches tables called `sales` or `products` that are already there.
 
@@ -89,17 +88,13 @@ After `npm run build` in `frontend`, the server also delivers the page itself at
 | Visitor | Without `APP_PASSWORD` | With `APP_PASSWORD` |
 | --- | --- | --- |
 | On the same computer | Everything | Everything, after the login |
-| From elsewhere | Only the demo shop, 60 questions an hour | Everything, after the login |
+| From elsewhere | The demo shop and own CSV files, 60 questions an hour | Everything, after the login |
 
 - **`APP_PASSWORD`** opens the server to people who know it. Always set it when the server is behind a proxy on the same machine, such as nginx. Everybody shares this one password. There are no user accounts.
 - **`SESSION_SECRET`** encrypts the visitors' cookies. The addresses of their databases are kept there and nowhere else.
 - All settings are explained in [`.env.example`](.env.example). `GET /api/health` tells whether the server is up.
 
 **Vercel:** [`vercel.json`](vercel.json) puts the page and the server into one project. Set `GEMINI_API_KEY`, `VERCEL_SUPPORT_LARGE_FUNCTIONS=1`, and for your own data `DATABASE_URL`, `APP_PASSWORD` and `SESSION_SECRET`. Limits are counted per running instance there, so set a budget in your AI account as well.
-
-## Packages
-
-`requirements.txt` lists exact versions, so an installation next year gives the same program. To update them, change `requirements.in` and follow its first lines. A check on GitHub installs everything anew every Monday.
 
 ## Tests
 
@@ -108,14 +103,19 @@ python -m unittest discover -s backend/tests -t .
 ```
 
 ```bash
-cd frontend && npm test && npm run lint && npm run test:e2e
+cd frontend && npm test && npm run typecheck && npm run lint && npm run test:e2e
 ```
 
-- The server tests use SQLite. With `TEST_POSTGRES_URL` and `TEST_MYSQL_URL`, they also try to write to real servers and make sure that nothing changes. They need `pip install httpx`.
+- The server tests use SQLite. With `TEST_POSTGRES_URL` and `TEST_MYSQL_URL`, they also attack real servers and make sure that nothing changes. They need `pip install httpx`.
 - The browser tests run the whole program on a large and a small screen, with a stand-in for the AI. They need no key. Run `npx playwright install chromium` once.
+- `python -m backend.evaluation` asks the real AI 30 questions with known answers and counts how many are right. It needs a key.
+
+`requirements.txt` lists exact versions, so an installation next year gives the same program. To update them, change `requirements.in` and follow its first lines. A check on GitHub installs everything anew every Monday.
 
 ## Good to know
 
-- An AI can misunderstand a question and still write a working query. Look at **SQL Transparency** before you rely on a number.
+- An AI can misunderstand a question and still write a working query. Read the line **Calculated** before you rely on a number, or open **Show the SQL**.
+- The AI sees the names of tables and columns, and up to 20 rows of a result to write the answer.
 - A forecast continues the past. A last month that is not over yet is noticed and left out, but no method can know about next month's big order.
 - Drivers show what goes together with a number, not what causes it.
+- Snowflake, BigQuery and SQL Server need an extra package and have not been tried with a real server.

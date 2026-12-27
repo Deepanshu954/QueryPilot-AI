@@ -13,7 +13,7 @@ from ..words import about, amount, listed
 from .reading import Reading, Series
 
 
-@dataclass
+@dataclass(frozen=True)
 class Finding:
     """One thing worth knowing. `points` are the labels it speaks of, so a chart can show where they are."""
 
