@@ -91,6 +91,33 @@ describe('asking', () => {
     expect(screen.getByRole('button', { name: 'Try again' })).toBeEnabled();
   });
 
+  it('lets questions in two conversations run side by side', async () => {
+    let release = () => {};
+    server.hold = new Promise((done) => { release = done; });
+    await open();
+    type('First question');
+    await screen.findByRole('button', { name: 'Stop' });
+    click('New question');
+    expect(screen.queryByRole('button', { name: 'Stop' })).not.toBeInTheDocument(); // nothing runs in this one
+    type('Second question');
+    await waitFor(() => expect(server.questions.map((q) => q.question)).toEqual(['First question', 'Second question']));
+    fireEvent.click(await screen.findByRole('button', { name: 'Stop' }));
+    expect(await screen.findByText('Stopped.')).toBeInTheDocument();
+    await act(async () => release());
+    fireEvent.click(within(screen.getByRole('navigation')).getByRole('button', { name: 'First question' }));
+    expect(await screen.findByText('North America leads.')).toBeInTheDocument(); // it was not stopped with the other
+  });
+
+  it('stops working on a question that is deleted', async () => {
+    server.hold = new Promise(() => {});
+    await open();
+    type('First question');
+    await screen.findByRole('button', { name: 'Stop' });
+    click('Forget “First question”');
+    expect(server.requests('POST /api/questions')[0].signal!.aborted).toBe(true);
+    expect(screen.getByRole('heading', { name: 'What do you want to know?' })).toBeInTheDocument();
+  });
+
   it('starts from an idea, and goes on with the next one', async () => {
     await open();
     click('Show revenue by month');
@@ -445,6 +472,20 @@ describe('what the page remembers', () => {
     click('Fetch all of them');
     expect(await screen.findByText(/more of 500/)).toBeInTheDocument();
     expect(screen.queryByText(/Only the first 200 rows/)).not.toBeInTheDocument();
+  });
+
+  it('survives an answer that cannot be shown', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {}); // React reports what went wrong
+    const broken = { id: 'b', question: 'Broken', state: 'done', steps: [], answer: { result: { columns: null, rows: [[1], [2]] } } };
+    const good = { id: 'g', question: 'Good', state: 'done', steps: [], answer: REGIONS };
+    localStorage.setItem('querypilot.conversations', JSON.stringify([{ id: 'c', title: 'Broken', turns: [broken, good] }]));
+    await open();
+    click('Broken');
+    expect(screen.getByText(/This answer cannot be shown/)).toBeInTheDocument();
+    expect(screen.getByText('North America leads.')).toBeInTheDocument(); // the others can
+    type('Show revenue by region');
+    await waitFor(() => expect(server.questions).toHaveLength(1));
+    vi.restoreAllMocks();
   });
 
   it('remembers the colours', async () => {

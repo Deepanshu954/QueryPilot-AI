@@ -3,7 +3,7 @@
 import json
 import logging
 import re
-from typing import Any, Optional
+from typing import Any
 
 from ...core.analysis.analyst import Analyst
 from ...core.briefing import Briefing
@@ -15,6 +15,7 @@ from ...core.sql.columns import describe_columns
 from ...core.sql.router import QueryRouter
 from ..parts import study_part, table_part
 from . import prompts
+from .reply import WrittenQuery
 from .state import State
 from .station import Station
 
@@ -93,7 +94,6 @@ class WriteSql(Station):
     """The AI writes a query, and says in plain words what it means."""
 
     name = "write_sql"
-    CHARTS = ("line", "bars", "shares", "table")
 
     def __init__(self, model: LanguageModel):
         self._model = model
@@ -108,28 +108,8 @@ class WriteSql(Station):
             reply = self._model.ask(prompts.write_sql(state.understood or state.question, state.tables, state.sources, state.previous, failed))
         except AiProblem as problem:
             return {"tries": tries, "sql": None, "problem": "ai", "message": str(problem)}
-        return {"tries": tries, "problem": None, "message": "", **self._take_apart(reply)}
-
-    @classmethod
-    def _take_apart(cls, reply: str) -> dict[str, Any]:
-        head, _, sql = reply.partition(prompts.DIVIDER)
-        if not sql:
-            head, sql = "", reply
-        block = re.search(r"```(?:\w+)?\s*\n(.*?)```", sql, re.DOTALL)
-
-        def line(name: str) -> Optional[str]:
-            found = re.search(rf"^\W*{name}\W*:\W*(.+)$", head, re.MULTILINE | re.IGNORECASE)
-            return found.group(1).strip(" *") if found else None
-
-        plan = re.search(r"PLAN\W*:(.*?)(?=^\W*(?:DATABASE|CHART|MEANS)\W*:|\Z)", head, re.DOTALL | re.MULTILINE | re.IGNORECASE)
-        chart = next((c for c in cls.CHARTS if (line("CHART") or "").lower().startswith(c)), None)
-        return {
-            "sql": (block.group(1) if block else sql).strip().rstrip(";").strip(),
-            "meaning": line("MEANS"),
-            "plan": (plan.group(1).strip(" *\n") or None) if plan else None,
-            "named": line("DATABASE"),
-            "chart": chart,
-        }
+        found = WrittenQuery.read(reply)
+        return {"tries": tries, "problem": None, "message": "", "sql": found.sql, "meaning": found.meaning, "plan": found.plan, "named": found.database, "chart": found.chart}
 
 
 class CheckSql(Station):

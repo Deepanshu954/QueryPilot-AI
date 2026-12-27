@@ -11,5 +11,11 @@ import './styles/data.css';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import App from './App';
+import { Boundary } from './ui/Boundary';
 
-createRoot(document.getElementById('root')!).render(<StrictMode><App /></StrictMode>);
+const broken = (
+  <p className="note note-bad" role="alert">
+    Something on this page went wrong. <a className="link" href="/">Load it again</a>
+  </p>
+);
+createRoot(document.getElementById('root')!).render(<StrictMode><Boundary instead={broken}><App /></Boundary></StrictMode>);

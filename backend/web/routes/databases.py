@@ -2,7 +2,6 @@
 
 import re
 from dataclasses import asdict
-from typing import Optional
 
 from fastapi import APIRouter, Response
 from pydantic import BaseModel, Field, field_validator

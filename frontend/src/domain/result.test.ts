@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { REGIONS, column, months, table } from '../test/samples';
 import { Result } from './result';
-import { startView } from './view';
+import { choices, startView } from './view';
 
 const view = (t: Parameters<typeof table>[0], rows: Parameters<typeof table>[1]) => startView(new Result(table(t, rows)));
 
@@ -18,6 +18,16 @@ describe('the first look at a result', () => {
 
   it('does not split when there is only one row per label', () => {
     expect(view([column('name', 'text'), column('city', 'text'), column('visitors')], [['a', 'x', 1], ['b', 'y', 2]]).split).toBeNull();
+  });
+
+  it('sees that a small whole number is a group and not a result', () => {
+    const days = [1, 2, 3].flatMap((day) => ['2026-01', '2026-02', '2026-03'].map((month) => [month, day, day * 1000]));
+    const columns = [column('month', 'time'), column('weekday', 'number', { adds_up: false }), column('revenue', 'number', { unit: '$' })];
+    expect(view(columns, days)).toEqual({ x: 'month', y: 'revenue', split: 'weekday' });
+    const offered = choices(new Result(table(columns, days)));
+    expect([offered.y, offered.split]).toEqual([['revenue'], ['weekday']]);
+    // One row per month: then the small number is what was asked for.
+    expect(view([column('month', 'time'), column('stars', 'number', { adds_up: false }), column('reviews')], [['2026-01', 4, 10], ['2026-02', 5, 12]])).toMatchObject({ y: 'stars', split: null });
   });
 
   it('takes a name before an id, and works without any number', () => {
