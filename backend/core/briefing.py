@@ -1,4 +1,4 @@
-"""What the AI is told about the connected databases: names of tables and columns, and never a row."""
+"""What the AI is told about the connected databases: names, types and descriptions of tables and columns, and never a row."""
 
 from typing import Sequence
 

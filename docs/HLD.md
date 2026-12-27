@@ -80,6 +80,7 @@ flowchart LR
 ```
 
 The AI never talks to a database. It writes text, and the server decides what happens with it.
+Nobody has described the columns of a CSV file, so there the AI also gets the words of every column that has at most 12 different ones.
 
 ## 6. Building blocks
 

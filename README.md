@@ -115,7 +115,7 @@ cd frontend && npm test && npm run typecheck && npm run lint && npm run test:e2e
 ## Good to know
 
 - An AI can misunderstand a question and still write a working query. Read the line **Calculated** before you rely on a number, or open **Show the SQL**.
-- The AI sees the names of tables and columns, and up to 20 rows of a result to write the answer.
+- The AI sees the names of tables and columns, and up to 20 rows of a result to write the answer. For a CSV file, it also sees the words of every column that has at most 12 different ones, because nobody has described such a file.
 - A forecast continues the past. A last month that is not over yet is noticed and left out, but no method can know about next month's big order.
 - Drivers show what goes together with a number, not what causes it.
 - Snowflake, BigQuery and SQL Server need an extra package and have not been tried with a real server.
