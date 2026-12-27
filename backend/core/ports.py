@@ -17,6 +17,9 @@ class LanguageModel(ABC):
     def ask(self, prompt: str) -> str:
         """One question, one reply. Raises AiProblem when there is none."""
 
+    def prepare(self) -> None:
+        """May be called before the first question, for example to load a large library. Never raises."""
+
 
 class Database(ABC):
     """An open database that can only be read."""

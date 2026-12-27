@@ -10,7 +10,7 @@ class Problem(Exception):
 
 
 class AiProblem(Problem):
-    """The AI cannot answer. Its kind is "busy", "quota", "key", "missing" or "other"."""
+    """The AI cannot answer. Its kind is "busy", "slow", "quota", "key", "missing" or "other"."""
 
 
 class DatabaseProblem(Problem):

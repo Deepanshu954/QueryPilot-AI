@@ -14,6 +14,7 @@ from ...core.problems import AiProblem, QueryFailed, Refused
 from ...core.sql.columns import describe_columns
 from ...core.sql.router import QueryRouter
 from ..parts import study_part, table_part
+from ..patience import within
 from . import prompts
 from .reply import WrittenQuery
 from .state import State
@@ -187,6 +188,7 @@ class Summarise(Station):
     """The answer in words, or the reason why there is none."""
 
     name = "summarise"
+    PATIENCE = 20.0  # seconds; table and chart are already on the page, so nobody has to wait long for the words
 
     def __init__(self, model: LanguageModel):
         self._model = model
@@ -200,12 +202,16 @@ class Summarise(Station):
         count = len(state.result.rows)
         if count == 0:
             return {"answer": "The query worked, but no rows match this question."}
+        prompt = prompts.summarise(state.understood, state.result, state.study.findings, state.study.forecast)
+        answer = within(self.PATIENCE, lambda: self._words(prompt))
+        return {"answer": answer or f"Here is the result: {'more than ' if state.result.more else ''}{count:,} row{'s' if count != 1 else ''}."}
+
+    def _words(self, prompt: str) -> str:
         try:
-            answer = self._model.ask(prompts.summarise(state.understood, state.result, state.study.findings, state.study.forecast)).strip()
+            return self._model.ask(prompt).strip()
         except AiProblem as problem:
             log.warning("No summary: %s", problem)
-            answer = ""
-        return {"answer": answer or f"Here is the result: {'more than ' if state.result.more else ''}{count:,} row{'s' if count != 1 else ''}."}
+            return ""
 
     @staticmethod
     def _explain(state: State) -> str:

@@ -4,6 +4,7 @@ This is the only place that knows which class stands behind which interface. To 
 AI in a test, nothing else has to change.
 """
 
+from threading import Thread
 from typing import Optional
 
 from .adapters.ai.factory import language_model
@@ -34,9 +35,14 @@ class Container:
         self.directory = SourcePool(self.connector, settings, on_change=search.forget)
 
         router, analyst, self.ideas = QueryRouter(SqlGuard()), Analyst(), QuestionIdeas()
-        pipeline = QuestionPipeline(model or language_model(settings), Briefing(search), router, analyst, self.ideas)
+        self._model = model or language_model(settings)
+        pipeline = QuestionPipeline(self._model, Briefing(search), router, analyst, self.ideas)
         self.questions = Questions(pipeline)
         self.calculations = Calculations(router, analyst, self.ideas)
+
+    def prepare(self) -> None:
+        """Loads what the first question needs, in the background, while the first visitor still reads the page."""
+        Thread(target=self._model.prepare, daemon=True).start()
 
     def close(self) -> None:
         self.directory.close()

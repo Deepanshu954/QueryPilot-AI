@@ -22,7 +22,7 @@ class Scripted(LanguageModel):
     def ask(self, prompt):
         reply = self.replies[min(self.asked, len(self.replies) - 1)]
         self.asked += 1
-        if reply in ("busy", "quota", "key", "other"):
+        if reply in ("busy", "slow", "quota", "key", "other"):
             raise AiProblem("x", reply)
         return reply
 
@@ -40,7 +40,7 @@ class TestPatience(unittest.TestCase):
         self.assertEqual(model.asked, 3)
 
     def test_other_problems_do_not_go_away_by_waiting(self):
-        for kind in ("quota", "key", "other"):
+        for kind in ("slow", "quota", "key", "other"):  # who was silent for 20 seconds will be silent again
             model = Scripted(kind)
             with self.assertRaises(AiProblem):
                 Patient(model, sleep=lambda _: self.fail("waited")).ask("hello")
@@ -81,6 +81,35 @@ class TestChain(unittest.TestCase):
         self.assertEqual(third.asked, 0)
 
 
+class TestPreparing(unittest.TestCase):
+    def test_only_the_model_that_is_asked_first_is_prepared(self):
+        class Large(Scripted):
+            ready = 0
+
+            def prepare(self):
+                self.ready += 1
+
+        first, second = Large("fine"), Large("fine")
+        FirstToAnswer([FirstToAnswer([Patient(first)]), second]).prepare()
+        self.assertEqual((first.ready, second.ready), (1, 0))
+
+    def test_the_library_is_there_before_the_first_question(self):
+        model = GeminiModel("gemini-test", "x")
+        model.prepare()
+        with patch.object(GeminiModel, "_connect", side_effect=AssertionError("connected twice")):
+            with self.assertRaises(AiProblem):  # nobody answers here, but nothing is loaded either
+                with patch.dict(os.environ, {"GOOGLE_GEMINI_BASE_URL": "http://127.0.0.1:9"}):
+                    model.ask("hello")
+
+    def test_a_problem_while_preparing_is_kept_for_the_first_question(self):
+        with patch.object(GeminiModel, "_connect", side_effect=ValueError("API key not valid")):
+            model = GeminiModel("gemini-test", "x")
+            model.prepare()
+            with self.assertRaises(AiProblem) as caught:
+                model.ask("hello")
+        self.assertEqual(caught.exception.kind, "key")
+
+
 class TestGemini(unittest.TestCase):
     """Google's own client, talking to a server on this computer."""
 
@@ -119,7 +148,7 @@ class TestGemini(unittest.TestCase):
         self.assertEqual(len(fake.models), 1)
 
     def test_what_an_error_means(self):
-        for text, kind in (("503 UNAVAILABLE", "busy"), ("429 RESOURCE_EXHAUSTED", "quota"), ("404 NOT_FOUND", "quota"), ("API key not valid", "key"), ("Read timed out: timeout", "busy"), ("something new", "other")):
+        for text, kind in (("503 UNAVAILABLE", "busy"), ("429 RESOURCE_EXHAUSTED", "quota"), ("404 NOT_FOUND", "quota"), ("API key not valid", "key"), ("Read timed out: timeout", "slow"), ("504 DEADLINE_EXCEEDED", "slow"), ("something new", "other")):
             self.assertEqual(problem_from(RuntimeError(text)).kind, kind, text)
 
     def test_a_reply_in_blocks_becomes_one_text(self):

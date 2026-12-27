@@ -20,6 +20,7 @@ from backend.core.problems import Abandoned, AiProblem
 from backend.core.sql.router import QueryRouter
 from backend.services.pipeline.pipeline import QuestionPipeline
 from backend.services.pipeline.state import Previous
+from backend.services.pipeline.stations import Summarise
 from backend.tests.helpers import MONTHS, NEW_SHOP, OFFICE, OLD_SHOP, REGIONS, ScriptedModel, connect, sqlite_address
 
 
@@ -243,6 +244,20 @@ class TestExtras(PipelineTest):
         with patch.object(Findings, "look", side_effect=ZeroDivisionError("x")), patch.object(QuestionIdeas, "after", side_effect=ZeroDivisionError("x")):
             reply = self.ask(sql=MONTHS)
         self.assertEqual((len(reply["result"]["rows"]), reply["answer"]), (30, "A summary."))
+
+    def test_nobody_waits_long_for_the_words(self):
+        class Silent(ScriptedModel):
+            def ask(self, prompt):
+                if "Answer the user's question" in prompt:
+                    time.sleep(3)
+                return super().ask(prompt)
+
+        events, started = [], time.monotonic()
+        pipeline = QuestionPipeline(Silent(), Briefing(WordSearch()), QueryRouter(), Analyst(), QuestionIdeas())
+        with patch.object(Summarise, "PATIENCE", 0.3):
+            pipeline.run("Show revenue by region", [self.demo], notify=events.append)
+        self.assertLess(time.monotonic() - started, 2)
+        self.assertEqual(events[-1]["data"], {"answer": "Here is the result: 4 rows.", "problem": None})
 
     def test_a_missing_summary_is_replaced(self):
         reply = self.ask(answer=AiProblem("busy", "busy"))

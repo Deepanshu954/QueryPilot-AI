@@ -14,4 +14,6 @@ logging.getLogger("httpx").setLevel(logging.WARNING)
 # of all others go on beside it: 1,200 rows from SQLite took 3 seconds before, and less than 0.1 now.
 sys.setswitchinterval(0.0001)
 
-app = create_app(Container(Settings.load()))
+container = Container(Settings.load())
+container.prepare()
+app = create_app(container)

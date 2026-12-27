@@ -25,6 +25,9 @@ class Patient(LanguageModel):
                 self._sleep(pause)
         return self._model.ask(prompt)
 
+    def prepare(self) -> None:
+        self._model.prepare()
+
 
 class FirstToAnswer(LanguageModel):
     """Asks one model after the other until one answers. That one is asked first the next time."""
@@ -51,6 +54,9 @@ class FirstToAnswer(LanguageModel):
                 self._works = model
                 return reply
         raise last or AiProblem("No AI is set up.", "missing")
+
+    def prepare(self) -> None:
+        self._models[0].prepare()  # the others are hardly ever needed
 
 
 class NoModel(LanguageModel):

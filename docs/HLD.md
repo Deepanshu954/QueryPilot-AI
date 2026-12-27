@@ -215,8 +215,9 @@ Snowflake, BigQuery and SQL Server have only the first lock, and nobody has trie
 | What fails | What happens |
 | --- | --- |
 | The AI model is busy | It is asked again after one and after two seconds, then the next model |
+| The AI model is silent | After 20 seconds, the next model is asked |
 | All models are away | The page says so and offers to try again. Own SQL, forecasts and drivers still work |
-| Only the summary fails | A plain sentence takes its place. Table and chart are already there |
+| Only the summary fails, or takes more than 20 seconds | A plain sentence takes its place. Table and chart are already there |
 | The database does not answer | The page shows which one. The others go on working |
 | A query takes too long | It is stopped after 15 seconds, and the page says so |
 | The line to the page breaks | The page asks again with the same number and gets the same answer. The AI is not paid twice |
