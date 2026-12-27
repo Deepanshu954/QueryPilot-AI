@@ -84,6 +84,12 @@ class TestChanging(GuardTest):
         self.assertEqual(self.assertRefused("security", "SELECT 1; SELECT 2"), "Only one statement is allowed.")
 
 
+class TestNonsense(GuardTest):
+    def test_what_is_no_statement_at_all_is_called_so(self):
+        for text in ("nonsense", "give me everything", "42", "revenue AS total"):
+            self.assertRegex(self.assertRefused("sql", text, SQLITE), "not a query|cannot be read")
+
+
 class TestFunctions(GuardTest):
     def test_functions_that_do_more_than_read_are_refused(self):
         for sql, language in (
@@ -100,6 +106,7 @@ class TestFunctions(GuardTest):
             ("SELECT BENCHMARK(1000000000, MD5('x'))", MYSQL),
             ("SELECT GET_LOCK('x', 10)", MYSQL),
             ("SELECT load_extension('x')", SQLITE),
+            ("SELECT * FROM pragma_table_info('sales')", SQLITE),
             ("SELECT * FROM OPENROWSET('SQLNCLI', 'x', 'SELECT 1')", SQL_SERVER),
         ):
             self.assertNotIn("Unable", self.assertRefused("sql", sql, language))

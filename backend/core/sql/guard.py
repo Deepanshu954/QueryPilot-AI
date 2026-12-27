@@ -38,6 +38,8 @@ class OnlyQueries(Rule):
     def objection(self, statement: Statement) -> Optional[Refused]:
         if isinstance(statement.tree, exp.Query):
             return None
+        if isinstance(statement.tree, (exp.Condition, exp.Alias)):  # just a word or a calculation
+            return Refused("This is not a query. It should begin with SELECT or WITH.", "sql")
         return Refused(f"Only reading is allowed. This statement is {type(statement.tree).__name__.upper()}.", "security")
 
 
@@ -65,7 +67,7 @@ class HarmlessFunctions(Rule):
         r"""^(
             pg_(?!typeof$).* | lo_.* | dblink.* | nextval | setval | currval | lastval | txid_.* | inet_.* | set_config | current_setting | .*_to_xml.*
             | sleep | benchmark | load_file | last_insert_id | get_lock | release_.*lock.* | is_.*_lock | master_pos_wait | sys_.*
-            | load_extension | readfile | writefile | edit | fts3_tokenizer
+            | load_extension | readfile | writefile | edit | fts3_tokenizer | pragma_.*
             | openrowset | opendatasource | openquery | xp_.* | sp_.*
         )$""",
         re.IGNORECASE | re.VERBOSE,

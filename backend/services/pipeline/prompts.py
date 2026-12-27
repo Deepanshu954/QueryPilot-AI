@@ -9,12 +9,13 @@ import numpy as np
 from ...core.analysis.findings import Finding
 from ...core.analysis.forecasting import Forecast
 from ...core.analysis.reading import Reading
-from ...core.cells import cells
+from ...core.cells import cells, shortened
 from ...core.data import DataSource, QueryResult
 from ...core.words import amount
 from .state import Previous
 
 ROWS_FOR_THE_SUMMARY = 20
+LONGEST_TEXT = 400  # letters of one value; an AI is paid by the word
 DIVIDER = "---SQL---"
 
 
@@ -80,7 +81,7 @@ def summarise(question: str, result: QueryResult, findings: Sequence[Finding], f
     rows = result.rows
     count = len(rows)
     size = f"more than {count:,} rows. The user sees the first {count:,}" if result.more else f"{count:,} row{'s' if count != 1 else ''}"
-    first = [dict(zip(rows.columns, row)) for row in cells(rows.head(ROWS_FOR_THE_SUMMARY))]
+    first = [{name: shortened(value, LONGEST_TEXT) for name, value in zip(rows.columns, row)} for row in cells(rows.head(ROWS_FOR_THE_SUMMARY))]
     title = "All rows" if count <= ROWS_FOR_THE_SUMMARY else f"The first {ROWS_FOR_THE_SUMMARY} rows"
     time = Reading(rows).time
     numbers = [c for c in rows.select_dtypes(include=[np.number]).columns if c != time and rows[c].notna().any()]

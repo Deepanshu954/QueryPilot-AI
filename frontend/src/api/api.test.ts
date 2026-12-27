@@ -99,6 +99,11 @@ describe('files', () => {
     expect(fetch.mock.calls.map(([url]) => url)).toEqual(['/api/questions', '/api/files?name=Cities.csv', '/api/questions']);
   });
 
+  it('that are too large are not sent at all', async () => {
+    await expect(api.upload(new File([new Uint8Array(4 * 1024 * 1024 + 1)], 'large.csv'))).rejects.toThrow('This file is larger than 4 MB.');
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
   it('that nobody has any more are explained', async () => {
     fetch.mockResolvedValue(refuse(410, { detail: 'Please choose it again.', missing_files: ['abc'] }));
     await expect(api.runSql('SELECT 1', null)).rejects.toThrow('Please choose it again.');

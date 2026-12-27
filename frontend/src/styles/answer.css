@@ -58,8 +58,6 @@
 
 .panel { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.5rem 2.25rem; width: 100%; padding: 1.25rem 1.4rem 1.4rem; border: 1px solid var(--line); border-radius: var(--round-l); background: var(--paper); }
 .panel:has(.beside) { grid-template-columns: minmax(0, 1fr) minmax(13rem, 17rem); }
-.panel:has(.beside[data-only-totals='true']) { grid-template-columns: minmax(0, 1fr) auto; }
-.beside[data-only-totals='true'] { min-width: 9.5rem; }
 /* Rows need the whole width, so the findings go below them. */
 .panel:has(.table-view) { grid-template-columns: minmax(0, 1fr); }
 .panel:has(.table-view) .beside { grid-template-columns: repeat(auto-fit, minmax(min(14rem, 100%), 1fr)); }
@@ -123,7 +121,7 @@
 .verdict-bad { color: var(--bad); }
 
 @media (max-width: 899px) {
-  .panel:has(.beside), .panel:has(.beside[data-only-totals='true']) { grid-template-columns: minmax(0, 1fr); }
+  .panel:has(.beside) { grid-template-columns: minmax(0, 1fr); }
   .beside { grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); }
   .beside .findings, .beside .total-forecast { grid-column: 1 / -1; }
   .panel, .drivers, .sql { padding: 1rem; }

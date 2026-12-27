@@ -47,7 +47,7 @@ class SqlAlchemyDatabase(Database):
             self._engine = driver.create(url)
         except (ModuleNotFoundError, NoSuchModuleError) as error:
             raise DatabaseProblem(f"The driver for this kind of database is not installed. Run: pip install {driver.package or driver.sqlalchemy}") from error
-        event.listen(self._engine, "connect", lambda connection, _: driver.only_read(connection))
+        event.listen(self._engine, "connect", lambda connection, _: driver.protect(connection))
         try:
             with self._engine.connect() as connection:
                 connection.execute(text("SELECT 1"))
@@ -79,18 +79,21 @@ class SqlAlchemyDatabase(Database):
                 # no_parameters: a colon or a percent sign in the SQL is just text. stream_results: rows are
                 # fetched as they are read, so a table with a million rows does not fill the memory.
                 result = connection.execution_options(stream_results=True, no_parameters=True).exec_driver_sql(sql)
-                rows = self._driver.fetch(connection, result, most + 1, seconds)
+                rows, more = self._driver.fetch(connection, result, most, seconds)
                 columns = _distinct(list(result.keys()))
                 result.close()
-            except (SQLAlchemyError, sqlite3.Error) as error:
+            except (SQLAlchemyError, sqlite3.Error, MemoryError) as error:
                 raise self._explain(error, seconds) from error
             finally:
                 self._driver.release(raw)
-        frame = pd.DataFrame.from_records([tuple(row) for row in rows[:most]], columns=columns, coerce_float=True)
-        return QueryResult(frame, more=len(rows) > most)
+        return QueryResult(pd.DataFrame.from_records(rows, columns=columns, coerce_float=True), more)
 
     def _explain(self, error: Any, seconds: float) -> QueryFailed:
+        if isinstance(error, MemoryError):
+            return QueryFailed("The query needs too much memory and was stopped. Ask for fewer rows or columns.", "sql")
         message = _own_words(error)
+        if any(words in message.lower() for words in self._driver.giants):
+            return QueryFailed("One value of the result is too large. Leave its column out.", "sql")
         if any(words in message.lower() for words in self._driver.timeouts):
             return QueryFailed(f"The query took longer than {seconds:g} seconds and was stopped.", "timeout")
         lost = isinstance(error, DBAPIError) and error.connection_invalidated

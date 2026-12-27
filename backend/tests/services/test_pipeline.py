@@ -75,6 +75,11 @@ class TestNormalWay(PipelineTest):
         self.assertEqual((len(reply["result"]["rows"]), reply["result"]["more"]), (1000, True))
         self.assertIn("more than 1,000", self.model.prompts["answer"][0])
 
+    def test_long_texts_are_not_sent_to_the_ai(self):
+        reply = self.ask(sql="SELECT id, hex(zeroblob(5000)) AS log FROM sales LIMIT 30")
+        self.assertEqual(len(reply["result"]["rows"][0][1]), 10_000)  # the user still gets all of it
+        self.assertLess(len(self.model.prompts["answer"][0]), 20_000)
+
     def test_the_ai_knows_todays_date(self):
         self.ask("Show revenue of the last month")
         self.assertIn(datetime.date.today().isoformat(), self.model.prompts["write"][0])

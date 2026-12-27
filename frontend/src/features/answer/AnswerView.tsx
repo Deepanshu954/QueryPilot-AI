@@ -96,7 +96,7 @@ export function AnswerView({ turn, tables, ideas, api, busy, onAsk, onRunSql, on
         <div className="panel">
           <ResultView key={answer.forecast ? 'forecast' : 'plain'} answer={answer} tables={tables} focus={focus} busy={busy} onAsk={onAsk} />
           {(totals.length > 0 || answer.findings?.length || answer.forecast) && (
-            <aside className="beside" data-only-totals={!answer.findings?.length && !answer.forecast}>
+            <aside className="beside">
               {answer.forecast && (
                 <dl className="total total-forecast">
                   <dt>Expected for the {answer.forecast.horizon}</dt>

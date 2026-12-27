@@ -54,6 +54,26 @@ class TestSqlite(unittest.TestCase):
     def test_signs_in_the_sql_are_only_text(self):
         self.assertEqual(len(self.run_sql("SELECT id FROM logs WHERE error LIKE 'time%' AND error <> ':x'").rows), 2)
 
+    def test_one_giant_value_is_stopped(self):
+        for sql in ("SELECT hex(zeroblob(400000000)) AS x", "SELECT replace(hex(zeroblob(9999)), '0', hex(zeroblob(9999))) AS x"):
+            with self.assertRaisesRegex(QueryFailed, "too large") as caught:
+                self.run_sql(sql)
+            self.assertEqual(caught.exception.kind, "sql")
+
+    def test_a_query_cannot_use_up_the_memory(self):
+        endless = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n) SELECT i FROM n ORDER BY random()"
+        wide = f"SELECT {', '.join(f'zeroblob(4000000) AS c{i}' for i in range(200))}"
+        for sql in (endless, wide):
+            with self.assertRaisesRegex(QueryFailed, "too much memory"):
+                self.run_sql(sql)
+        self.assertEqual(len(self.run_sql("SELECT * FROM logs").rows), 3)  # the next one works again
+
+    def test_a_result_with_long_texts_ends_earlier(self):
+        texts = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2000) SELECT i, hex(zeroblob(50000)) AS x FROM n"
+        result = self.run_sql(texts, most=2000)  # 200 million letters
+        self.assertTrue(result.more)
+        self.assertTrue(100 < len(result.rows) < 1000, len(result.rows))
+
     def test_a_large_result_is_cut_and_says_so(self):
         numbers = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 5000) SELECT i FROM n -- all"
         result = self.run_sql(numbers, most=1000)

@@ -48,6 +48,7 @@ test('leads from a bar to the next answer, and from there to a point in time', a
   await page.getByRole('button', { name: /^Europe/ }).click();
   await page.getByRole('button', { name: 'Show revenue by month for region Europe' }).click();
   await expect(page.getByRole('heading', { name: 'Show revenue by month for region Europe' })).toBeVisible();
+  await expect(page.getByRole('button', { name: /See how/ })).toHaveCount(2); // until then, parts still arrive
   const chart = page.getByRole('group', { name: /Use the arrow keys/ }).locator('svg');
   await expect(chart).toBeVisible();
   const { width } = (await chart.boundingBox())!;

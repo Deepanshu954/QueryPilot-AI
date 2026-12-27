@@ -4,8 +4,10 @@ The file is kept in the temporary folder of the server for a while. Its name is 
 does not have the file cannot guess it. When it is gone, the page sends it again.
 """
 
+import codecs
 import contextlib
 import csv
+import functools
 import hashlib
 import io
 import os
@@ -17,6 +19,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 import pandas as pd
+import sqlglot
 from sqlalchemy.engine import URL
 
 from ...core.data import SqlLanguage, Table
@@ -27,7 +30,6 @@ from .drivers import Sqlite
 LARGEST_FILE = 4 * 1024 * 1024
 MOST_COLUMNS = 200
 NOT_A_TABLE = "This does not look like a CSV file. It needs one line of headings and at least one line of data."
-_RESERVED = {"select", "from", "where", "group", "order", "by", "table", "index", "join", "on", "as", "and", "or", "not", "case", "when", "then", "else", "end", "limit", "union", "values", "default", "check", "primary", "key", "to", "in", "is", "set", "add", "all"}
 
 
 # ============================================================
@@ -37,12 +39,9 @@ _RESERVED = {"select", "from", "where", "group", "order", "by", "table", "index"
 
 def read_csv(data: bytes) -> pd.DataFrame:
     """The file as a table with simple names, real numbers and dates that can be sorted. Raises DatabaseProblem."""
-    if not data.strip() or b"\x00" in data[:10_000]:
+    text = _text(data)
+    if not text.strip() or "\x00" in text[:10_000]:
         raise DatabaseProblem(NOT_A_TABLE)
-    try:
-        text = data.decode("utf-8-sig")
-    except UnicodeDecodeError:
-        text = data.decode("cp1252", errors="replace")
     separator = _separator(text)
     try:
         raw = pd.read_csv(io.StringIO(text), sep=separator, header=None, dtype=str, keep_default_na=False, skipinitialspace=True, on_bad_lines="skip")
@@ -58,6 +57,15 @@ def read_csv(data: bytes) -> pd.DataFrame:
     names = _names(list(raw.iloc[0]) if has_headings else [""] * raw.shape[1])
     european = separator == ";"  # where a comma stands inside numbers, columns are separated by something else
     return pd.DataFrame({name: _convert(rows[i].str.strip(), european) for i, name in enumerate(names)}).reset_index(drop=True)
+
+
+def _text(data: bytes) -> str:
+    if data[:2] in (codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE):  # the “Unicode text” of Excel
+        return data.decode("utf-16", errors="replace")
+    try:
+        return data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return data.decode("cp1252", errors="replace")
 
 
 def _separator(text: str) -> str:
@@ -79,11 +87,22 @@ def simple_name(text: str) -> str:
     return f"n{name}" if name[:1].isdigit() else name
 
 
+@functools.lru_cache(maxsize=1000)
+def _usable(name: str) -> str:
+    """“order” means something in SQL, so it becomes order_. SQLite and the guard's parser know best which words do."""
+    query = f"SELECT {name} FROM (SELECT 5 AS {name}) WHERE {name} > 1 GROUP BY {name}"
+    try:
+        is_column = [type(part) for part in sqlglot.parse_one(query, read="sqlite").selects] == [sqlglot.exp.Column]
+        with contextlib.closing(sqlite3.connect(":memory:")) as connection:
+            return name if is_column and connection.execute(query).fetchall() == [(5,)] else f"{name}_"
+    except (sqlite3.Error, sqlglot.errors.SqlglotError):
+        return f"{name}_"
+
+
 def _names(headings: list[str]) -> list[str]:
     names: list[str] = []
     for i, heading in enumerate(headings, start=1):
-        name = simple_name(heading) or f"column_{i}"
-        name = f"{name}_" if name in _RESERVED else name
+        name = _usable(simple_name(heading) or f"column_{i}")
         count = 2
         unique = name
         while unique in names:
@@ -150,8 +169,7 @@ class FileShelf:
         """Keeps the file and returns its address. Raises DatabaseProblem when it is not a table."""
         if len(data) > LARGEST_FILE:
             raise DatabaseProblem(f"This file is larger than {LARGEST_FILE // 1024 // 1024} MB.")
-        table = simple_name(Path(name).stem)[:40] or "data"
-        table = f"{table}_" if table in _RESERVED else table
+        table = _usable(simple_name(Path(name).stem)[:40] or "data")
         address = f"csv://{hashlib.sha256(data).hexdigest()}/{table}"
         path = self._place(address)
         if not path.exists():

@@ -7,7 +7,7 @@ import uuid
 import pandas as pd
 
 from backend.core.analysis.reading import Reading
-from backend.core.cells import cells
+from backend.core.cells import cells, shortened
 
 
 class TestReading(unittest.TestCase):
@@ -83,6 +83,9 @@ class TestCells(unittest.TestCase):
 
     def test_numbers_too_long_for_a_browser_become_text(self):
         self.assertEqual(cells(pd.DataFrame({"id": [1234567890123456789, 5]})), [["1234567890123456789"], [5]])
+
+    def test_long_texts_can_be_shortened(self):
+        self.assertEqual([shortened(v, 3) for v in ("abc", "abcd", 12345, None, ["a"], ["a", "b"])], ["abc", "abc…", 12345, None, '["a…', '["a…'])
 
     def test_no_rows(self):
         self.assertEqual(cells(pd.DataFrame({"id": []})), [])

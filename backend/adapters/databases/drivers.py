@@ -8,7 +8,7 @@ import sqlite3
 import threading
 import time
 from abc import ABC
-from typing import Any, Mapping, Optional, Sequence
+from typing import Any, Mapping, Optional
 
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import URL, Connection, CursorResult, Engine
@@ -18,6 +18,9 @@ from sqlalchemy.pool import QueuePool
 from ...core.data import SqlLanguage, Table
 from ...core.ports import Database
 from ...core.problems import DatabaseProblem
+
+
+LARGEST_RESULT = 40_000_000  # letters in one result
 
 
 class Driver(ABC):
@@ -33,6 +36,7 @@ class Driver(ABC):
     example: str
     options: Mapping[str, Any] = {}
     timeouts: tuple[str, ...] = ()  # the words of its message when a query took too long
+    giants: tuple[str, ...] = ()  # and when a single value was too large
 
     def create(self, url: URL) -> Engine:
         return create_engine(url, pool_pre_ping=True, pool_size=3, max_overflow=7, pool_recycle=1800, connect_args=dict(self.options))
@@ -47,14 +51,21 @@ class Driver(ABC):
             raise DatabaseProblem("The port has to be a number.")
         return URL.create(self.sqlalchemy, fields.get("user") or None, fields.get("password") or None, fields["host"].strip(), int(port) if port else None, fields["database"].strip())
 
-    def only_read(self, connection: Any) -> None:
-        """The second lock, put on every new connection. Not every kind of database has one."""
+    def protect(self, connection: Any) -> None:
+        """The second lock, put on every new connection: it may only read. Not every kind of database has one."""
 
     def limit_time(self, connection: Connection, seconds: float) -> None:
         """Makes the database itself stop a query that takes too long."""
 
-    def fetch(self, connection: Connection, result: CursorResult, count: int, seconds: float) -> Sequence[Any]:
-        return result.fetchmany(count)
+    def fetch(self, connection: Connection, result: CursorResult, count: int, seconds: float) -> tuple[list[tuple], bool]:
+        """At most `count` rows, and whether there are more. Long texts end a result earlier, so that it never fills the memory."""
+        rows, size = [], 0
+        for row in result:
+            if len(rows) == count or size > LARGEST_RESULT:
+                return rows, True
+            rows.append(tuple(row))
+            size += sum(len(value) for value in row if isinstance(value, (str, bytes)))
+        return rows, False
 
     def release(self, connection: Any) -> None:
         """Called after every query, also after one that failed."""
@@ -72,7 +83,7 @@ class PostgreSql(Driver):
     options = {"connect_timeout": 8}
     timeouts = ("statement timeout",)
 
-    def only_read(self, connection: Any) -> None:
+    def protect(self, connection: Any) -> None:
         connection.set_session(readonly=True)
 
     def limit_time(self, connection: Connection, seconds: float) -> None:
@@ -88,7 +99,7 @@ class MySql(Driver):
     options = {"connect_timeout": 8}
     timeouts = ("maximum statement execution time", "max_statement_time")
 
-    def only_read(self, connection: Any) -> None:
+    def protect(self, connection: Any) -> None:
         with connection.cursor() as cursor:
             cursor.execute("SET SESSION TRANSACTION READ ONLY")
         connection.commit()
@@ -108,6 +119,10 @@ class Sqlite(Driver):
     needed = ("file",)
     example = "sqlite:///folder/file.db"
     timeouts = ("interrupted",)
+    giants = ("string or blob too big",)
+
+    LONGEST_VALUE = 5_000_000  # letters
+    MEMORY = 256 * 1024 * 1024  # for all SQLite queries of this server together
 
     # SQLite hands Python's global lock over after every row. Eight threads that do this together need
     # twenty times as long as one after the other, so only one of them fetches at a time.
@@ -130,19 +145,24 @@ class Sqlite(Driver):
         # which closes the connections of other threads when there are more than five.
         return create_engine("sqlite://", creator=lambda: sqlite3.connect(f"file:{path}?mode=ro", uri=True, check_same_thread=False), poolclass=QueuePool, pool_size=5, max_overflow=15)
 
-    def only_read(self, connection: Any) -> None:
+    def protect(self, connection: Any) -> None:
         connection.execute("PRAGMA query_only = ON")
+        # SQLite works inside of this program. Without these limits, one query such as SELECT hex(zeroblob(400000000))
+        # takes gigabytes of memory, and the server stops for everybody.
+        connection.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, self.LONGEST_VALUE)
+        connection.execute("PRAGMA temp_store = MEMORY")  # sorting counts too, and does not fill the disk
+        connection.execute(f"PRAGMA hard_heap_limit = {self.MEMORY}")
 
     def limit_time(self, connection: Connection, seconds: float) -> None:
         end = time.monotonic() + seconds
         connection.connection.driver_connection.set_progress_handler(lambda: time.monotonic() > end, 10_000)
 
-    def fetch(self, connection: Connection, result: CursorResult, count: int, seconds: float) -> Sequence[Any]:
+    def fetch(self, connection: Connection, result: CursorResult, count: int, seconds: float) -> tuple[list[tuple], bool]:
         if not self._one_reader.acquire(timeout=seconds):
-            return result.fetchmany(count)
+            return super().fetch(connection, result, count, seconds)
         try:
             self.limit_time(connection, seconds)  # the clock starts when it is this query's turn
-            return result.fetchmany(count)
+            return super().fetch(connection, result, count, seconds)
         finally:
             self._one_reader.release()
 

@@ -1,5 +1,6 @@
 """Turns the rows of a result into values that can travel to a page as JSON."""
 
+import json
 from typing import Any
 
 import pandas as pd
@@ -25,6 +26,12 @@ def cell(value: Any) -> Any:
     if isinstance(value, (bool, int, float, str)):
         return value
     return value.isoformat() if hasattr(value, "isoformat") else str(value)
+
+
+def shortened(value: Any, most: int) -> Any:
+    """A text of at most so many letters. Everything else stays as it is."""
+    text = value if isinstance(value, str) else json.dumps(value) if isinstance(value, (list, dict)) else ""
+    return value if len(text) <= most else f"{text[:most]}…"
 
 
 def column_cells(column: pd.Series) -> list[Any]:

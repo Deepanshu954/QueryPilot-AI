@@ -2,7 +2,9 @@
 
 import unittest
 
-from backend.adapters.databases.files import FileShelf, read_csv
+from backend.adapters.databases.connector import Connector
+from backend.adapters.databases.files import CsvFile, FileShelf, read_csv
+from backend.core.sql.guard import SqlGuard
 from backend.core.problems import DatabaseProblem
 from backend.tests.helpers import ScriptedModel
 from backend.tests.web.test_api import ApiTest
@@ -44,6 +46,30 @@ class TestReading(unittest.TestCase):
         table = read_csv("id,id,,select,Umsatz (€)\n1,2,3,4,5\n".encode())
         self.assertEqual(list(table.columns), ["id", "id_2", "column_3", "select_", "umsatz"])
         self.assertEqual(read_csv("Größe,b\nä,1\n".encode("cp1252"))["grosse"].tolist(), ["ä"])
+
+    def test_every_word_can_be_a_heading(self):
+        # All words that mean something to SQLite. Each column has to be usable in a query, for the guard too.
+        words = """abort action add after all alter always analyze and as asc attach autoincrement before begin between by cascade case cast check
+            collate column commit conflict constraint create cross current current_date current_time current_timestamp database default deferrable deferred
+            delete desc detach distinct do drop each else end escape except exclude exclusive exists explain fail false filter first following for foreign from
+            full generated glob group groups having if ignore immediate in index indexed initially inner insert instead intersect into is isnull join key
+            last left like limit match materialized natural no not nothing notnull null nulls of offset on or order others outer over partition plan pragma
+            preceding primary query raise range recursive references regexp reindex release rename replace restrict returning right rollback row rows
+            savepoint select set table temp temporary then ties to transaction trigger true unbounded union unique update using vacuum values view virtual
+            when where window with without interval date month user""".split()
+        shelf = FileShelf()
+        source = Connector([CsvFile(shelf)]).connect("Words", "", shelf.put("order.csv", f"{','.join(words)}\n{','.join('5' for _ in words)}\n".encode()))
+        self.addCleanup(source.close)
+        (table,) = source.tables.values()
+        self.assertEqual(len(table.columns), len(words))
+        for column in table.columns:
+            sql = f"SELECT {column.name}, MAX({column.name}) AS most FROM {table.name} WHERE {column.name} > 1 GROUP BY {column.name} ORDER BY {column.name}"
+            SqlGuard().check(sql, source.language, source.tables)
+            self.assertEqual(source.run(sql).rows.values.tolist(), [[5, 5]], sql)
+
+    def test_the_text_files_of_excel(self):
+        table = read_csv("Stadt\tBesucher\nKöln\t5\n".encode("utf-16"))
+        self.assertEqual(table.values.tolist(), [["Köln", 5]])
 
     def test_what_is_not_a_table_is_refused(self):
         for data in (b"", b"just one line", b"\x89PNG\r\n\x1a\n\x00\x00", b"a,b\n"):

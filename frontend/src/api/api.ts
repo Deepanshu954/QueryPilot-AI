@@ -39,6 +39,7 @@ type ServerEvent = ({ type: 'step' } & Step) | { type: 'part'; data: Partial<Ans
 
 const UNREACHABLE = 'The page cannot reach the server. Please check that it is running and that you are online.';
 const LOST = 'The connection to the server was lost before the answer was complete. Please ask again.';
+const LARGEST_FILE = 4 * 1024 * 1024; // the server has the same limit, but a proxy may cut the line before it can explain
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const isAbort = (error: unknown) => error instanceof DOMException && error.name === 'AbortError';
 const newNumber = () => globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -74,6 +75,7 @@ export class Api {
   look = (database: string, table: string) => this.request<Table & { count: number | null }>(`/api/databases/${encodeURIComponent(database)}/tables/${encodeURIComponent(table)}`);
 
   async upload(file: File): Promise<Added> {
+    if (file.size > LARGEST_FILE) throw new ApiError('This file is larger than 4 MB.', 413);
     const added = await this.request<Added & { file: string }>(`/api/files?name=${encodeURIComponent(file.name)}`, { method: 'POST', body: file });
     await this.needs.files.put(added.file, file);
     return added;
