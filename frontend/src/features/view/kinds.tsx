@@ -28,6 +28,8 @@ export interface ChartKind {
   label: string;
   /** How well it fits. 0 means not at all, and the highest number is shown first. */
   fit: (context: ChartContext) => number;
+  /** Over time: how many points are drawn, and how many there are. When some are missing, the page says so. */
+  drawn?: (context: ChartContext) => { points: number; of: number };
   Draw: ComponentType<DrawProps>;
 }
 
@@ -42,12 +44,17 @@ function newest({ result, view }: ChartContext, most: number) {
 }
 const marksOf = ({ answer }: ChartContext) => (answer.findings ?? []).flatMap((f) => f.points.map((label) => ({ label, kind: f.kind })));
 const isTime = ({ result, view }: ChartContext) => result.column(view.x)?.kind === 'time';
+const upTo = (most: number) => (context: ChartContext) => {
+  const of = isTime(context) ? context.result.variety(context.view.x) : 0;
+  return { points: Math.min(of, most), of };
+};
 const several = ({ result, view }: ChartContext) => view.y !== null && result.rows.length > 1 && result.variety(view.x) > 1;
 
 const forecast: ChartKind = {
   id: 'forecast',
   label: 'Forecast',
   fit: ({ answer }) => (answer.forecast ? 40 : 0), // somebody asked for it, so it comes before everything else
+  drawn: ({ answer }) => ({ points: answer.forecast!.past.length, of: answer.forecast!.points }),
   Draw({ answer, title }) {
     const { past, future, unit, metric } = answer.forecast!;
     const labels = [...past, ...future].map((p) => p.label);
@@ -60,6 +67,7 @@ const line: ChartKind = {
   id: 'line',
   label: 'Line',
   fit: (context) => (several(context) && isTime(context) && context.result.variety(context.view.x) >= 3 ? 10 : 0),
+  drawn: upTo(MOST_POINTS),
   Draw(props) {
     const data = newest(props, MOST_POINTS);
     return <TimeChart title={props.title} {...data} marks={marksOf(props)} focus={props.focus} onPick={props.onPick} />;
@@ -74,6 +82,7 @@ const panels: ChartKind = {
     if (line.fit(context) === 0 || parts < 3) return 0;
     return parts > 4 ? 25 : 9; // many lines on top of each other are hard to follow
   },
+  drawn: upTo(MOST_POINTS),
   Draw: (props) => <Panels title={props.title} data={newest(props, MOST_POINTS)} marks={marksOf(props)} onPick={props.onPick} />,
 };
 
@@ -81,6 +90,7 @@ const bars: ChartKind = {
   id: 'bars',
   label: 'Bars',
   fit: (context) => (several(context) ? 8 : 0),
+  drawn: upTo(MOST_COLUMNS),
   Draw(props) {
     if (!isTime(props)) return <Bars data={props.result.chart(props.view)} onPick={props.onPick} picked={props.picked} />;
     const data = newest(props, MOST_COLUMNS);

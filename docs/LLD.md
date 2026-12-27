@@ -315,7 +315,7 @@ flowchart LR
 
 - `Api` is the only class that talks to the server. It puts the pieces of an answer together, asks again when the line breaks, and sends lost files again. A test gives it a `fetch` of its own.
 - `Result` reads rows: which columns there are, and what a chart of them looks like. `ConversationStore` keeps questions in the browser. Neither knows React.
-- Every way to show a result is a `ChartKind`: it says how well it fits and draws itself. The best one is shown first.
+- Every way to show a result is a `ChartKind`: it says how well it fits, how many points in time it has room for, and draws itself. The best one is shown first. When points are left out, the page says how many it shows.
 - `Frame` turns values into places on the screen. The parts of a chart over time ask it, and draw.
 
 ## 11. Tests

@@ -40,6 +40,7 @@ export function ResultView({ answer, tables, focus, busy, onAsk }: Props) {
   // A forecast that has just been made is what the user wants to see.
   const kind = kinds.find((k) => k.id === chosenKind) ?? best(context);
   const options = choices(result);
+  const room = kind.drawn?.(context);
   const isChart = ['line', 'panels', 'bars', 'shares'].includes(kind.id);
   const change = (more: Partial<View>) => {
     setView({ ...view, ...more, ...(more.x !== undefined && more.x === view.split ? { split: null } : {}) });
@@ -71,6 +72,8 @@ export function ResultView({ answer, tables, focus, busy, onAsk }: Props) {
       )}
 
       <kind.Draw {...context} title={title} focus={focus} picked={picked} onPick={isChart && answer.sql ? (label) => setPicked(picked === label ? null : label) : undefined} />
+
+      {room && room.points < room.of && <p className="hint">The chart shows the newest {room.points} of {room.of.toLocaleString('en-US')} points in time. The table has all of them.</p>}
 
       {picked !== null && (
         <div className="closer" ref={closer} role="group" aria-label="Look closer">
