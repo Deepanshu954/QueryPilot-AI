@@ -59,6 +59,9 @@ export function inWords(name: string): string {
   return name.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/_+/g, ' ').trim().toLowerCase();
 }
 
+/** What stands above the total of a column. An AI likes to call it “total_revenue”, and once is enough. */
+export const nameOfTotal = (column: string) => (/\b(total|sum)\b/.test(inWords(column)) ? inWords(column) : `${inWords(column)} in total`);
+
 export const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 export const count = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`;

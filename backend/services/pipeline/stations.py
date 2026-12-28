@@ -11,7 +11,7 @@ from ...core.data import SECONDS_PER_QUERY
 from ...core.ideas import QuestionIdeas
 from ...core.ports import LanguageModel
 from ...core.problems import AiProblem, QueryFailed, Refused
-from ...core.sql.columns import describe_columns
+from ...core.sql.columns import describe_columns, lists_records
 from ...core.sql.router import QueryRouter
 from ..parts import study_part, table_part
 from ..patience import within
@@ -202,7 +202,8 @@ class Summarise(Station):
         count = len(state.result.rows)
         if count == 0:
             return {"answer": "The query worked, but no rows match this question."}
-        prompt = prompts.summarise(state.understood, state.result, state.study.findings, state.study.forecast)
+        are_records = count > 1 and lists_records(state.sql, state.source)
+        prompt = prompts.summarise(state.understood, state.result, are_records, state.study.findings, state.study.forecast)
         answer = within(self.PATIENCE, lambda: self._words(prompt))
         return {"answer": answer or f"Here is the result: {'more than ' if state.result.more else ''}{count:,} row{'s' if count != 1 else ''}."}
 

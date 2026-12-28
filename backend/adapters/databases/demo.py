@@ -34,7 +34,11 @@ ABOUT = {
     "products.price": "price of one item, in dollars",
     "products.category": "Software, Infrastructure or Services",
 }
-GLOSSARY = {"Demand": "the number of items sold, SUM(quantity)", "Revenue": "money from sales, SUM(revenue)"}
+GLOSSARY = {
+    "Demand": "the number of items sold, SUM(quantity)",
+    "Revenue": "money from sales, SUM(revenue)",
+    "Average sale": "the money one sale brings, AVG(revenue)",
+}
 
 
 class DemoShop:

@@ -56,7 +56,7 @@ Take 1,000 questions a day.
 | | One question | 1,000 questions |
 | --- | --- | --- |
 | Replies of the AI | 3 | 3,000 |
-| Text sent to the AI (demo shop) | 4,500 letters with a result of 4 rows, 5,300 with 20: about 1,300 tokens at most | 1.3 million tokens |
+| Text sent to the AI (demo shop) | 4,600 letters with a result of 4 rows, 7,000 with 20 full records: 1,100 to 1,800 tokens | up to 1.8 million tokens |
 | Work of the server itself | about 20 milliseconds | 20 seconds |
 | Rows sent to the page | at most 1,000 | – |
 | Rows used for calculations | at most 50,000 | – |

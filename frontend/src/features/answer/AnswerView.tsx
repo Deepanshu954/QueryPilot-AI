@@ -4,7 +4,7 @@ import type { Api } from '../../api/api';
 import type { Idea, TableInfo } from '../../api/types';
 import type { Turn } from '../../domain/conversations';
 import { toCsv } from '../../domain/csv';
-import { formatNumber, inWords } from '../../domain/numbers';
+import { formatNumber, nameOfTotal } from '../../domain/numbers';
 import { ResultView } from '../view/ResultView';
 import { IdeaButton } from '../start/StartPage';
 import { Drivers } from './Drivers';
@@ -105,7 +105,7 @@ export function AnswerView({ turn, tables, ideas, api, busy, onAsk, onRunSql, on
                 </dl>
               )}
               {totals.map((c) => (
-                <dl key={c.name} className="total"><dt>{inWords(c.name)} in total</dt><dd title={formatNumber(c.total!, { unit: c.unit })}>{formatNumber(c.total!, { short: true, unit: c.unit })}</dd></dl>
+                <dl key={c.name} className="total"><dt>{nameOfTotal(c.name)}</dt><dd title={formatNumber(c.total!, { unit: c.unit })}>{formatNumber(c.total!, { short: true, unit: c.unit })}</dd></dl>
               ))}
               <Findings findings={answer.findings ?? []} onFocus={setFocus} />
             </aside>

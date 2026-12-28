@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatNumber, inWords, niceTicks, shortTime, timeInWords } from './numbers';
+import { formatNumber, inWords, nameOfTotal, niceTicks, shortTime, timeInWords } from './numbers';
 
 describe('numbers', () => {
   it('are written in full or short, with their unit', () => {
@@ -35,4 +35,11 @@ it('names of columns become words', () => {
   expect(inWords('total_revenue')).toBe('total revenue');
   expect(inWords('orderDate')).toBe('order date');
   expect(inWords('COUNT(*)')).toBe('COUNT(*)');
+});
+
+it('says once that a number is a total', () => {
+  expect(nameOfTotal('revenue')).toBe('revenue in total');
+  expect(nameOfTotal('total_revenue')).toBe('total revenue');
+  expect(nameOfTotal('RevenueTotal')).toBe('revenue total');
+  expect(nameOfTotal('sum_of_sales')).toBe('sum of sales');
 });

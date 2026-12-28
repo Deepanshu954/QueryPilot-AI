@@ -91,6 +91,17 @@ class TestNormalWay(PipelineTest):
         self.assertIn("30 rows", told)
         self.assertIn("highest 1,991,060", told)  # March 2026, which is not among the first rows
 
+    def test_the_ai_is_told_when_rows_are_single_records(self):
+        """The SQL shows it. An AI that had to guess took 118 monthly totals for a list of records."""
+        for sql, are_records in {
+            REGIONS: False,
+            "SELECT id, date, revenue FROM sales ORDER BY revenue DESC LIMIT 5": True,
+            "SELECT name, price FROM products ORDER BY price LIMIT 1": False,  # one record is an answer
+        }.items():
+            with self.subTest(sql):
+                self.ask(sql=sql)
+                self.assertEqual("single records" in self.model.prompts["answer"][0], are_records)
+
     def test_no_rows(self):
         reply = self.ask(sql="SELECT region, revenue FROM sales WHERE region = 'Mars'")
         self.assertEqual((reply["result"]["rows"], reply["answer"]), ([], "The query worked, but no rows match this question."))

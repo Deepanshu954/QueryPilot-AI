@@ -13,6 +13,9 @@ _DIVIDER = re.compile(r"^[^\w\n]*SQL[^\w\n]*$", re.MULTILINE | re.IGNORECASE)
 _LABEL = re.compile(r"^[^\w\n]*(MEANS|PLAN|DATABASE|CHART)\b[^\w\n]*?(?::[ \t*_]*|$)", re.MULTILINE | re.IGNORECASE)
 _BLOCK = re.compile(r"```\w*[ \t]*\n(.*?)```", re.DOTALL)
 _BEGINNING = re.compile(r"^\s*(?:SELECT|WITH)\b", re.MULTILINE | re.IGNORECASE)
+# "This query calculates the revenue": the page has said so already. With a second verb the sentence needs its beginning.
+_VERBS = r"(?:calculates|computes|shows|displays|returns|lists|finds|gets|fetches|retrieves|selects|provides)"
+_INTRODUCTION = re.compile(rf"^(?:this(?: sql)?(?: query| statement)?|the(?: sql)? (?:query|statement)) {_VERBS} (?!.*\band (?:then )?{_VERBS}\b)", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -28,7 +31,8 @@ class WrittenQuery:
         words, sql = cls._cut(reply)
         found = cls._sections(words)
         chart = next((c for c in CHARTS if (found.get("chart") or "").lower().startswith(c)), None)
-        return cls(sql, found.get("means"), found.get("plan"), found.get("database"), chart)
+        meaning = _INTRODUCTION.sub("", found.get("means", ""))
+        return cls(sql, meaning[:1].upper() + meaning[1:] or None, found.get("plan"), found.get("database"), chart)
 
     @staticmethod
     def _cut(reply: str) -> tuple[str, str]:

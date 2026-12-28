@@ -33,15 +33,25 @@ class ColumnInfo:
 
 def describe_columns(result: QueryResult, sql: str, source: DataSource) -> list[ColumnInfo]:
     """For every column: its kind, whether it adds up, its unit, and the total where a total makes sense."""
-    try:
-        tree = sqlglot.parse_one(sql, read=source.language.grammar)
-    except sqlglot.errors.SqlglotError:
-        tree = None
+    tree = _parsed(sql, source)
     expressions = _projections(tree)
     if tree is not None and tree.find(exp.Star) and not tree.find(exp.AggFunc):  # SELECT *: every column is itself
         expressions = {str(name).lower(): exp.column(str(name)) for name in result.rows.columns} | expressions
     grouped = bool(tree and tree.find(exp.Group, exp.AggFunc))
     return [_describe(result.rows[name], expressions.get(str(name).lower()), source, grouped, result.more) for name in result.rows.columns]
+
+
+def lists_records(sql: str, source: DataSource) -> bool:
+    """Whether a query only fetches single records, such as the five largest sales, and calculates nothing from them."""
+    tree = _parsed(sql, source)
+    return isinstance(tree, exp.Query) and tree.find(exp.Group, exp.AggFunc, exp.Distinct) is None
+
+
+def _parsed(sql: str, source: DataSource) -> Optional[exp.Expression]:
+    try:
+        return sqlglot.parse_one(sql, read=source.language.grammar)
+    except sqlglot.errors.SqlglotError:
+        return None
 
 
 def _describe(column: pd.Series, expression: Optional[exp.Expression], source: DataSource, grouped: bool, more: bool) -> ColumnInfo:

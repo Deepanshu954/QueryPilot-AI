@@ -4,7 +4,7 @@ import unittest
 
 from backend.adapters.databases.connector import Connector
 from backend.adapters.databases.demo import DemoShop
-from backend.core.sql.columns import describe_columns
+from backend.core.sql.columns import describe_columns, lists_records
 from backend.tests.helpers import connect
 
 
@@ -64,6 +64,12 @@ class TestColumns(unittest.TestCase):
         source = connect("Web", "CREATE TABLE visits(day TEXT, revenue INT); INSERT INTO visits VALUES ('2026-01-01', 5000000);")
         sql = "SELECT SUM(revenue) AS revenue FROM visits"
         self.assertIsNone(describe_columns(source.run(sql), sql, source)[0].unit)
+
+    def test_single_records_are_told_from_totals(self):
+        records = ["SELECT * FROM sales", "SELECT name, price FROM products ORDER BY price LIMIT 3", "SELECT p.name, s.revenue FROM sales s JOIN products p USING (product_id) WHERE s.revenue > 1000"]
+        others = ["SELECT region, SUM(revenue) AS revenue FROM sales GROUP BY region", "SELECT COUNT(*) FROM sales", "SELECT DISTINCT region FROM sales", "WITH m AS (SELECT region, SUM(revenue) AS x FROM sales GROUP BY region) SELECT region, x FROM m", "no SQL at all"]
+        self.assertEqual([lists_records(sql, self.demo) for sql in records], [True] * 3)
+        self.assertEqual([lists_records(sql, self.demo) for sql in others], [False] * 5)
 
 
 if __name__ == "__main__":

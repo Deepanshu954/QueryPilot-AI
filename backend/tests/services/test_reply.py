@@ -43,6 +43,18 @@ class TestTheWritersReply(unittest.TestCase):
         sql = "SELECT 'PLAN: x' AS plan,\n  chart\nFROM sales -- SQL\nWHERE database = 'a'"
         self.assertEqual(WrittenQuery.read(f"{LABELS}---SQL---\n{sql}").sql, sql)
 
+    def test_the_meaning_begins_with_the_thing_itself(self):
+        """It stands behind the word “Calculated”, so nobody needs to read that a query calculates it."""
+        kept = ["Revenue per region.", "This query calculates the revenue per month and returns the three lowest.", "The query language of every visitor.", "This counts the sales of May."]
+        for written, shown in {
+            "This query calculates the total revenue per region.": "The total revenue per region.",
+            "The SQL query shows all sales above 50,000 dollars.": "All sales above 50,000 dollars.",
+            "This calculates revenue for Europe and Asia.": "Revenue for Europe and Asia.",
+            **{sentence: sentence for sentence in kept},
+        }.items():
+            with self.subTest(written):
+                self.assertEqual(WrittenQuery.read(f"MEANS: {written}\n---SQL---\n{SQL}").meaning, shown)
+
     def test_what_is_missing_stays_empty(self):
         self.assertEqual(WrittenQuery.read(f"CHART: pie\n---SQL---\n{SQL}"), WrittenQuery(SQL))
         self.assertEqual(WrittenQuery.read(""), WrittenQuery(""))
