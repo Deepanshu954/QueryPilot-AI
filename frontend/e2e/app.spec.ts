@@ -59,7 +59,7 @@ test('leads from a bar to the next answer, and from there to a point in time', a
 
 test('forecasts one month and not thirty', async ({ page }) => {
   await page.getByRole('button', { name: /Forecast next month/ }).click();
-  await expect(page.getByText('Expected for the next month (June 2026)')).toBeVisible();
+  await expect(page.getByText('Expected for the next month (June 2026)')).toBeVisible({ timeout: 25_000 }); // the first one loads Prophet
   const value = Number((await page.locator('.total-forecast dd').first().innerText()).replace(/[$,]/g, ''));
   expect(value).toBeGreaterThan(400_000);
   expect(value).toBeLessThan(2_500_000);

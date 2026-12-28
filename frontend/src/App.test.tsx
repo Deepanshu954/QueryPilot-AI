@@ -66,19 +66,46 @@ describe('asking', () => {
     expect(screen.getByText('Writing the SQL')).toBeInTheDocument();
   });
 
-  it('ignores Enter while a question is running and keeps what was typed', async () => {
+  describe('when the next question is sent before the answer is complete', () => {
     let release = () => {};
-    server.hold = new Promise((done) => { release = done; });
-    await open();
-    type('First question');
-    await screen.findByRole('button', { name: 'Stop' });
-    type('Second question');
-    expect(server.questions).toHaveLength(1);
-    expect(field()).toHaveValue('Second question');
-    await act(async () => release());
-    await screen.findByText('North America leads.');
-    fireEvent.keyDown(field(), { key: 'Enter' });
-    await waitFor(() => expect(server.questions).toHaveLength(2));
+    /** The table is there and the words are still on their way. Then somebody asks on. */
+    async function askTooEarly() {
+      server.hold = new Promise((done) => { release = done; });
+      await open();
+      type('Show revenue by region');
+      await screen.findByRole('button', { name: 'Stop' });
+      type('and by month?');
+      expect(server.questions).toHaveLength(1);
+      expect(field()).toHaveValue('and by month?');
+    }
+    const note = () => screen.queryByText('Asked when this answer is complete.');
+
+    it('waits, says so, and is asked by itself', async () => {
+      await askTooEarly();
+      expect(note()).toBeInTheDocument();
+      await act(async () => release());
+      await waitFor(() => expect(server.questions).toHaveLength(2));
+      expect(server.questions[1]).toMatchObject({ question: 'and by month?', previous: { question: 'Show revenue by region', sql: REGIONS.sql } }); // it continues the complete answer
+      expect(field()).toHaveValue('');
+      expect(note()).not.toBeInTheDocument();
+    });
+
+    it('is not asked when it was changed after that', async () => {
+      await askTooEarly();
+      fireEvent.change(field(), { target: { value: 'and by mon' } });
+      expect(note()).not.toBeInTheDocument();
+      await act(async () => release());
+      await screen.findByText('North America leads.');
+      expect(screen.getByRole('button', { name: 'Ask' })).toBeEnabled();
+      expect(server.questions).toHaveLength(1);
+      expect(field()).toHaveValue('and by mon');
+    });
+
+    it('comes next when the running one is stopped', async () => {
+      await askTooEarly();
+      click('Stop');
+      await waitFor(() => expect(server.questions.map((q) => q.question)).toEqual(['Show revenue by region', 'and by month?']));
+    });
   });
 
   it('can be stopped', async () => {

@@ -1,5 +1,5 @@
 import { Square } from 'lucide-react';
-import { forwardRef, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
+import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
 
 interface Props {
   onAsk: (question: string) => void;
@@ -17,6 +17,8 @@ export interface AskBarHandle {
 /** Where a question is typed. Enter sends it, and Shift with Enter begins a new line. */
 export const AskBar = forwardRef<AskBarHandle, Props>(function AskBar({ onAsk, onStop, placeholder, large = false, last }, ref) {
   const [text, setText] = useState('');
+  const [waits, setWaits] = useState(false); // it was sent while another question was running
+  const running = onStop !== undefined;
   const field = useRef<HTMLTextAreaElement>(null);
   useImperativeHandle(ref, () => ({ focus: () => field.current?.focus() }), []);
 
@@ -28,10 +30,17 @@ export const AskBar = forwardRef<AskBarHandle, Props>(function AskBar({ onAsk, o
   }, [text]);
 
   const send = () => {
-    if (onStop || !text.trim()) return; // what was typed stays until it can be sent
+    if (!text.trim()) return;
+    setWaits(running);
+    if (running) return;
     onAsk(text.trim());
     setText('');
   };
+
+  // The words of an answer can take seconds longer than its table. Nobody has to press Enter twice because of that.
+  useEffect(() => {
+    if (waits && !running) send();
+  }, [waits, running]); // eslint-disable-line react-hooks/exhaustive-deps -- only when the way becomes free
 
   return (
     <form
@@ -48,7 +57,10 @@ export const AskBar = forwardRef<AskBarHandle, Props>(function AskBar({ onAsk, o
         maxLength={2000}
         aria-label="Your question"
         placeholder={placeholder}
-        onChange={(event) => setText(event.target.value)}
+        onChange={(event) => {
+          setText(event.target.value);
+          setWaits(false); // it is not what was sent any more
+        }}
         onKeyDown={(event) => {
           if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
             event.preventDefault();
@@ -60,6 +72,7 @@ export const AskBar = forwardRef<AskBarHandle, Props>(function AskBar({ onAsk, o
           }
         }}
       />
+      {waits && <p className="ask-waits" role="status">Asked when this answer is complete.</p>}
       {onStop ? (
         <button type="button" className="button button-main ask-button" onClick={onStop}><Square size={13} fill="currentColor" /> Stop</button>
       ) : (

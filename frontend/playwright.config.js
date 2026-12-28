@@ -15,6 +15,7 @@ const server = (port, more = {}) => ({
 export default defineConfig({
   testDir: './e2e',
   timeout: 45_000,
+  expect: { timeout: 10_000 }, // a check looks again and again, so this only costs time when something is wrong
   fullyParallel: true,
   workers: 4,
   use: { baseURL: 'http://localhost:8100', launchOptions },

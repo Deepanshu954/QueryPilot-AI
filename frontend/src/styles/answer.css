@@ -11,6 +11,7 @@
 .ask-place { position: absolute; right: 0; bottom: 0; left: 0; padding: 2.2rem clamp(1rem, 4vw, 2.5rem) 1.25rem; background: linear-gradient(transparent, var(--ground) 45%); pointer-events: none; }
 .horizon { position: absolute; inset: auto 0 0; width: 100%; height: 6.5rem; opacity: 0.55; mask: linear-gradient(transparent, #000 75%); }
 .ask-place .ask { position: relative; max-width: 66rem; margin: 0 auto; pointer-events: auto; }
+.ask-waits { position: absolute; bottom: calc(100% + 0.45rem); left: 0.9rem; padding: 0.3rem 0.9rem; border-radius: 99px; background: var(--ink); color: var(--paper); font-size: 0.95rem; }
 
 /* ----- On its way ----- */
 
