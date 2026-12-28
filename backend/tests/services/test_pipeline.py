@@ -89,7 +89,23 @@ class TestNormalWay(PipelineTest):
         self.ask(sql=MONTHS)
         told = self.model.prompts["answer"][0]
         self.assertIn("30 rows", told)
-        self.assertIn("highest 1,991,060", told)  # March 2026, which is not among the first rows
+        self.assertIn("highest $1,991,060", told)  # March 2026, which is not among the first rows
+
+    def test_one_number_needs_one_sentence(self):
+        """With two, the second one said that the first one was a number."""
+        self.ask(sql="SELECT name, price FROM products ORDER BY price LIMIT 1")
+        told = self.model.prompts["answer"][0]
+        self.assertIn("in one short sentence", told)
+        self.assertIn("- price: $120\n", told)  # and not three times: lowest, highest and average
+        self.assertIn('"price": 120}', told)  # people do not write 120.0
+        self.ask(sql=REGIONS)
+        self.assertIn("2 or 3 short sentences", self.model.prompts["answer"][0])
+
+    def test_the_ai_knows_what_is_money(self):
+        self.ask(sql=REGIONS)
+        self.assertIn("such as $12.4 million", self.model.prompts["answer"][0])
+        self.ask(sql="SELECT category, SUM(quantity) AS items FROM sales GROUP BY category")
+        self.assertNotIn("$", self.model.prompts["answer"][0])
 
     def test_the_ai_is_told_when_rows_are_single_records(self):
         """The SQL shows it. An AI that had to guess took 118 monthly totals for a list of records."""

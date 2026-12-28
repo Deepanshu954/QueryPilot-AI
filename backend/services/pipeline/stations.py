@@ -203,7 +203,7 @@ class Summarise(Station):
         if count == 0:
             return {"answer": "The query worked, but no rows match this question."}
         are_records = count > 1 and lists_records(state.sql, state.source)
-        prompt = prompts.summarise(state.understood, state.result, are_records, state.study.findings, state.study.forecast)
+        prompt = prompts.summarise(state.understood, state.result, state.columns, are_records, state.study.findings, state.study.forecast)
         answer = within(self.PATIENCE, lambda: self._words(prompt))
         return {"answer": answer or f"Here is the result: {'more than ' if state.result.more else ''}{count:,} row{'s' if count != 1 else ''}."}
 

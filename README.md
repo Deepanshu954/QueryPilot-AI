@@ -108,7 +108,7 @@ cd frontend && npm test && npm run typecheck && npm run lint && npm run test:e2e
 
 - The server tests use SQLite. With `TEST_POSTGRES_URL` and `TEST_MYSQL_URL`, they also attack real servers and make sure that nothing changes. They need `pip install httpx`.
 - The browser tests run the whole program on a large and a small screen, with a stand-in for the AI. They need no key. Run `npx playwright install chromium` once.
-- `python -m backend.evaluation` asks the real AI 30 questions with known answers and counts how many are right. It needs a key.
+- `python -m backend.evaluation` asks the real AI 30 questions with known answers and counts how many are right. It needs a key. On 28 December 2026, the real Gemini got all 30 right.
 
 `requirements.txt` lists exact versions, so an installation next year gives the same program. To update them, change `requirements.in` and follow its first lines. A check on GitHub installs everything anew every Monday.
 

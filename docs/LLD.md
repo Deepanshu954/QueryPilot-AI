@@ -328,4 +328,4 @@ flowchart LR
 | The design | Imports, sizes of files, and the names in this document | `test_layers.py`, `test_docs.py` |
 | The page | Logic, components, and the whole page with a pretended server | `frontend/src` |
 | Everything together | Browser, server and database, on a laptop and on a phone | `frontend/e2e` |
-| The AI | 30 questions with known answers, run by hand with a real key | `python -m backend.evaluation` |
+| The AI | 30 questions with known answers, run by hand with a real key. For one thing among many, a longer list is right when the words name it first | `python -m backend.evaluation` |
