@@ -217,6 +217,7 @@ Snowflake, BigQuery and SQL Server have only the first lock, and nobody has trie
 | --- | --- |
 | The AI model is busy | It is asked again after one and after two seconds, then the next model |
 | The AI model is silent | After 20 seconds, the next model is asked |
+| The AI model has reached its limit | The next model answers. After a minute, the first one gets another chance, because it is the quickest |
 | All models are away | The page says so and offers to try again. Own SQL, forecasts and drivers still work |
 | Only the summary fails, or takes more than 20 seconds | A plain sentence takes its place. Table and chart are already there |
 | The database does not answer | The page shows which one. The others go on working |

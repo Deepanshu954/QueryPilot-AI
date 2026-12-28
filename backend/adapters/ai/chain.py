@@ -30,18 +30,23 @@ class Patient(LanguageModel):
 
 
 class FirstToAnswer(LanguageModel):
-    """Asks one model after the other until one answers. That one is asked first the next time."""
+    """Asks one model after the other until one answers. For a minute, that one is asked first."""
+
+    REMEMBERS = 60.0  # seconds; a limit per minute is over by then, and the first model is the quickest
 
     def __init__(self, models: Sequence[LanguageModel], final: Container[str] = (), seconds: float = 60.0, clock: Callable[[], float] = time.monotonic):
         """After a problem of a `final` kind, the others are not asked: they would fail in the same way."""
         self._models = list(models)
         self._final, self._seconds, self._clock = final, seconds, clock
-        self._works: Optional[LanguageModel] = None
+        self._works: tuple[Optional[LanguageModel], float] = (None, 0.0)  # which one, and until when it comes first
 
     def ask(self, prompt: str) -> str:
-        end = self._clock() + self._seconds
+        now = self._clock()
+        end = now + self._seconds
+        works, until = self._works
+        first = works if now < until else None
         last: Optional[AiProblem] = None
-        for model in sorted(self._models, key=lambda m: m is not self._works):
+        for model in sorted(self._models, key=lambda m: m is not first):
             if last and self._clock() > end:
                 break
             try:
@@ -51,7 +56,8 @@ class FirstToAnswer(LanguageModel):
                 if problem.kind in self._final:
                     break
             else:
-                self._works = model
+                if model is not first:  # only a change starts the minute, or it would never end
+                    self._works = (model, self._clock() + self.REMEMBERS)
                 return reply
         raise last or AiProblem("No AI is set up.", "missing")
 

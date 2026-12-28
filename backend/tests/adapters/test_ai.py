@@ -58,6 +58,17 @@ class TestChain(unittest.TestCase):
         self.assertEqual([chain.ask("a"), chain.ask("b")], ["one", "two"])
         self.assertEqual(first.asked, 1)
 
+    def test_the_favourite_gets_another_chance_after_a_minute(self):
+        """A limit per minute is over by then, and the first model is the quickest. Even when questions never stop coming."""
+        now = [0.0]
+        favourite, reserve = Scripted("quota", "back again"), Scripted("yes")
+        chain = FirstToAnswer([favourite, reserve], clock=lambda: now[0])
+        answers = []
+        for now[0] in (0, 20, 40, 59, 61, 62):
+            answers.append(chain.ask("?"))
+        self.assertEqual(answers, ["yes", "yes", "yes", "yes", "back again", "back again"])
+        self.assertEqual((favourite.asked, reserve.asked), (3, 4))
+
     def test_some_problems_end_the_chain(self):
         second = Scripted("fine")
         with self.assertRaises(AiProblem) as caught:
