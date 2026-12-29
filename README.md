@@ -4,7 +4,7 @@ Ask a database in plain words. An AI writes the SQL, the program checks it and r
 
 ![The start page: a question field above hills made of the shop's real revenue, and the way a question takes](docs/start.webp)
 
-**[Try it](https://querypilot-ai-bice.vercel.app)** with the demo shop or a CSV file of your own. No account is needed.
+**[Try it](https://ask-querypilot.onrender.com)** with the demo shop or a CSV file of your own. No account is needed.
 
 ## What it does
 
